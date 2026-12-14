@@ -47,3 +47,18 @@ it("レビューの対象は同じ週の中で変わらない", async () => {
   expect(first.length).toBeLessThanOrEqual(5);
   expect(again).toEqual(first);
 });
+
+it("レビューで続けたタスクは active に戻り7日間は寝かせに戻らない", async () => {
+  const jt = jottoss("2026-11-25T01:00:00Z");
+  const id = (await jt.add("続けるタスク")).body.task.id;
+  await runCron("2026-12-01T18:00:00Z"); // 寝かせになる
+  jt.setNow("2026-12-07T01:00:00Z");
+  expect(await reviewTitles(jt)).toEqual(["続けるタスク"]);
+
+  const kept = await jt.sort(id, "keep");
+
+  expect(kept.status).toBe(200);
+  expect(kept.body.task.status).toBe("active");
+  await runCron("2026-12-12T18:00:00Z"); // 続けてから東京の日付で6日目
+  expect(titles(await jt.list())).toEqual(["続けるタスク"]);
+});
