@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { isTaskStatus, type TaskFields } from "./domain/task";
-import { createTask, listTasks } from "./tasks";
+import { countTasks, createTask, listTasks } from "./tasks";
 
 export type Deps = {
   now: () => Date;
@@ -20,8 +20,11 @@ export function createApp(deps: Deps) {
   app.get("/api/tasks", async (c) => {
     const status = c.req.query("status") ?? "active";
     if (!isTaskStatus(status)) return c.json({ error: `status が不正である: ${status}` }, 400);
-    const tasks = await listTasks(c.env.DB, status);
-    return c.json({ tasks });
+    const [tasks, dormant_count] = await Promise.all([
+      listTasks(c.env.DB, status),
+      countTasks(c.env.DB, "dormant"),
+    ]);
+    return c.json({ tasks, dormant_count });
   });
 
   return app;

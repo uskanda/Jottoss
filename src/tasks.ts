@@ -61,3 +61,8 @@ export async function listTasks(db: D1Database, status: TaskStatus): Promise<Tas
     .all<Task>();
   return results;
 }
+
+export async function countTasks(db: D1Database, status: TaskStatus): Promise<number> {
+  const row = await db.prepare("SELECT count(*) AS n FROM task WHERE status = ?").bind(status).first<{ n: number }>();
+  return row?.n ?? 0;
+}
