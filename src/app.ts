@@ -1,6 +1,14 @@
 import { Hono } from "hono";
 import { isTaskStatus, type TaskFields } from "./domain/task";
-import { countTasks, createTask, getTask, listTasks, updateTask, type TaskChange } from "./tasks";
+import {
+  countTasks,
+  createTask,
+  getTask,
+  listTasks,
+  updateTask,
+  type ListFilter,
+  type TaskChange,
+} from "./tasks";
 
 export type Deps = {
   now: () => Date;
@@ -18,10 +26,10 @@ export function createApp(deps: Deps) {
   });
 
   app.get("/api/tasks", async (c) => {
-    const status = c.req.query("status") ?? "active";
-    if (!isTaskStatus(status)) return c.json({ error: `status が不正である: ${status}` }, 400);
+    const filter = parseListFilter(c.req.query("status"), c.req.query("q"));
+    if (typeof filter === "string") return c.json({ error: filter }, 400);
     const [tasks, dormant_count] = await Promise.all([
-      listTasks(c.env.DB, status),
+      listTasks(c.env.DB, filter),
       countTasks(c.env.DB, "dormant"),
     ]);
     return c.json({ tasks, dormant_count });
@@ -47,6 +55,14 @@ type Body = Record<string, unknown>;
 async function readJson(req: Request): Promise<Body> {
   const body: unknown = await req.json().catch(() => null);
   return typeof body === "object" && body !== null && !Array.isArray(body) ? (body as Body) : {};
+}
+
+/** 既定は active。q があれば状態に関係なく探す。status=all は全状態。 */
+function parseListFilter(status: string | undefined, q: string | undefined): ListFilter | string {
+  const query = q?.trim() || null;
+  if (status === undefined) return { status: query ? null : "active", q: query };
+  if (status === "all") return { status: null, q: query };
+  return isTaskStatus(status) ? { status, q: query } : `status が不正である: ${status}`;
 }
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;

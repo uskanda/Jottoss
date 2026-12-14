@@ -54,10 +54,23 @@ export async function createTask(db: D1Database, fields: TaskFields, now: Date):
   return task;
 }
 
-export async function listTasks(db: D1Database, status: TaskStatus): Promise<Task[]> {
+/** status が null なら全状態を対象にする。q はタイトルの部分一致で、英字の大小は区別しない。 */
+export type ListFilter = { status: TaskStatus | null; q: string | null };
+
+export async function listTasks(db: D1Database, filter: ListFilter): Promise<Task[]> {
+  const where = ["1 = 1"];
+  const params: string[] = [];
+  if (filter.status) {
+    where.push("status = ?");
+    params.push(filter.status);
+  }
+  if (filter.q) {
+    where.push("instr(lower(title), lower(?)) > 0");
+    params.push(filter.q);
+  }
   const { results } = await db
-    .prepare("SELECT * FROM task WHERE status = ? ORDER BY created_at DESC, id DESC")
-    .bind(status)
+    .prepare(`SELECT * FROM task WHERE ${where.join(" AND ")} ORDER BY created_at DESC, id DESC`)
+    .bind(...params)
     .all<Task>();
   return results;
 }
