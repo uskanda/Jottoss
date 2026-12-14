@@ -1,3 +1,16 @@
+import type { TaskStatus } from "./task";
+
+/** 週次レビューの仕分けと、その行き先の状態。 */
+export const REVIEW_ACTIONS = { keep: "active", someday: "someday", drop: "dropped" } as const satisfies Record<
+  string,
+  TaskStatus
+>;
+export type ReviewAction = keyof typeof REVIEW_ACTIONS;
+
+export function isReviewAction(value: unknown): value is ReviewAction {
+  return typeof value === "string" && Object.hasOwn(REVIEW_ACTIONS, value);
+}
+
 /** 1回のレビューで提示する最大の件数。設計は3〜5件である。 */
 export const REVIEW_SIZE = 5;
 /** 古い順に必ず入れる件数。残りは乱数で選ぶ。 */

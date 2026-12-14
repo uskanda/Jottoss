@@ -1,10 +1,10 @@
-import { pickForReview, REPRESENT_AFTER_DAYS } from "./domain/review";
+import { pickForReview, REPRESENT_AFTER_DAYS, REVIEW_ACTIONS, type ReviewAction } from "./domain/review";
 import type { Task } from "./domain/task";
-import { daysAgoBoundary, isoWeek } from "./domain/time";
-import { eventStatement } from "./tasks";
+import { daysAgoBoundary, isoWeek, isoWeekStart } from "./domain/time";
+import { eventStatement, updateTask } from "./tasks";
 
 export type ReviewItem = Task & { reviewed: boolean };
-export type WeeklyReview = { week: string; tasks: ReviewItem[] };
+export type WeeklyReview = { week: string; tasks: ReviewItem[]; dropped_this_week: number };
 
 /**
  * 今週のレビュー対象を返す。その週に初めて呼ばれたときに対象を選び、presented イベントに記録する。
@@ -17,7 +17,22 @@ export async function weeklyReview(db: D1Database, now: Date, random: () => numb
     await present(db, week, now, random);
     tasks = await presentedIn(db, week);
   }
-  return { week, tasks };
+  return { week, tasks, dropped_this_week: await droppedThisWeek(db, now) };
+}
+
+/** 1件を仕分ける。仕分けられない状態なら null を返す。 */
+export async function sortTask(db: D1Database, task: Task, action: ReviewAction, now: Date) {
+  const updated = await updateTask(db, task, { fields: {}, status: REVIEW_ACTIONS[action] }, "review", now);
+  return updated && { task: updated, dropped_this_week: await droppedThisWeek(db, now) };
+}
+
+/** 今週（東京の ISO 週）に捨てた件数。レビューに限らず、捨てた操作をすべて数える。 */
+async function droppedThisWeek(db: D1Database, now: Date): Promise<number> {
+  const row = await db
+    .prepare("SELECT count(*) AS n FROM task_event WHERE to_status = 'dropped' AND at >= ?")
+    .bind(isoWeekStart(now))
+    .first<{ n: number }>();
+  return row?.n ?? 0;
 }
 
 /** 候補は寝かせ・いつかのうち、過去28日間に提示していないタスク。古い順に並べて選ぶ。 */

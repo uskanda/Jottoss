@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { isTaskStatus, type TaskFields } from "./domain/task";
-import { weeklyReview } from "./review";
+import { isReviewAction } from "./domain/review";
+import { sortTask, weeklyReview } from "./review";
 import {
   countTasks,
   createTask,
@@ -47,6 +48,16 @@ export function createApp(deps: Deps) {
   });
 
   app.get("/api/review", async (c) => c.json(await weeklyReview(c.env.DB, deps.now(), deps.random)));
+
+  app.post("/api/review/:id", async (c) => {
+    const { action } = await readJson(c.req.raw);
+    if (!isReviewAction(action)) return c.json({ error: "action は keep / someday / drop のどれかにする" }, 400);
+    const task = await getTask(c.env.DB, c.req.param("id"));
+    if (!task) return c.json({ error: "タスクが見つからない" }, 404);
+    const sorted = await sortTask(c.env.DB, task, action, deps.now());
+    if (!sorted) return c.json({ error: `${task.status} のタスクは仕分けられない` }, 409);
+    return c.json(sorted);
+  });
 
   return app;
 }
