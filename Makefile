@@ -11,4 +11,4 @@ test:
 
 dev:
 	./node_modules/.bin/wrangler d1 migrations apply jottoss --local
-	./node_modules/.bin/wrangler dev --var AUTH_MODE:off
+	./node_modules/.bin/wrangler dev --var AUTH_MODE:off --test-scheduled
