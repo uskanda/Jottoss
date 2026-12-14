@@ -15,10 +15,10 @@ export function jottoss(start: string, options: { env?: Partial<Env> } = {}) {
   const app = createApp({ now: () => now, random: () => random() });
   const bindings = { ...env, ...options.env };
 
-  async function call(method: string, path: string, body?: unknown): Promise<Reply> {
-    const init: RequestInit = { method };
+  async function call(method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<Reply> {
+    const init: RequestInit = { method, headers };
     if (body !== undefined) {
-      init.headers = { "content-type": "application/json" };
+      init.headers = { ...headers, "content-type": "application/json" };
       init.body = JSON.stringify(body);
     }
     const res = await app.request(path, init, bindings);
