@@ -80,3 +80,22 @@ it("捨てた件数を今週の成果として返す", async () => {
   jt.setNow("2026-12-14T01:00:00Z"); // 翌週
   expect((await jt.review()).body.dropped_this_week).toBe(0);
 });
+
+it("仕分けたタスクはその週のレビューで仕分け済みになる", async () => {
+  const jt = jottoss("2026-11-25T01:00:00Z");
+  const later = (await jt.add("いつかのまま")).body.task.id;
+  await jt.patch(later, { status: "someday" });
+  await jt.add("まだ選ばない");
+  await runCron("2026-12-01T18:00:00Z");
+
+  jt.setNow("2026-12-07T01:00:00Z");
+  await jt.review();
+  const again = await jt.sort(later, "someday"); // いつかのタスクに「いつか」をもう一度選ぶ
+
+  expect(again.status).toBe(200);
+  expect(again.body.task.status).toBe("someday");
+  const reviewed = Object.fromEntries(
+    ((await jt.review()).body.tasks as { title: string; reviewed: boolean }[]).map((t) => [t.title, t.reviewed]),
+  );
+  expect(reviewed).toEqual({ いつかのまま: true, まだ選ばない: false });
+});
