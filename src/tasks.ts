@@ -1,24 +1,43 @@
 import { newId } from "./domain/id";
-import type { Actor, Task, TaskFields, TaskStatus } from "./domain/task";
+import type { Move, Task, TaskFields, TaskStatus } from "./domain/task";
 
 export type TaskEvent = { task_id: string; at: string } & (
   | { kind: "created" }
   | { kind: "edited" }
-  | { kind: "status_changed"; from: TaskStatus; to: TaskStatus; actor: Actor }
   | { kind: "presented"; review_week: string }
 );
 
+const INSERT_EVENT =
+  "INSERT INTO task_event (id, task_id, kind, from_status, to_status, actor, review_week, at)";
+
 // task_event への追記。状態を変える書き込みと同じ batch に入れる。
 export function eventStatement(db: D1Database, e: TaskEvent): D1PreparedStatement {
-  const from = e.kind === "status_changed" ? e.from : null;
-  const to = e.kind === "status_changed" ? e.to : e.kind === "created" ? "active" : null;
-  const actor = e.kind === "status_changed" ? e.actor : "user";
+  const to = e.kind === "created" ? "active" : null;
   const week = e.kind === "presented" ? e.review_week : null;
   return db
-    .prepare(
-      "INSERT INTO task_event (id, task_id, kind, from_status, to_status, actor, review_week, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-    )
-    .bind(newId(new Date(e.at)), e.task_id, e.kind, from, to, actor, week, e.at);
+    .prepare(`${INSERT_EVENT} VALUES (?, ?, ?, NULL, ?, 'user', ?, ?)`)
+    .bind(newId(new Date(e.at)), e.task_id, e.kind, to, week, e.at);
+}
+
+/**
+ * 状態の変更とその status_changed イベント。この順で batch に入れる。
+ * どちらも「まだ遷移元の状態にある」ときだけ効くので、二重に実行しても結果は変わらない。
+ * last_touched_at は本人の操作でだけ進め、Cron では動かさない。
+ */
+export function moveStatements(db: D1Database, move: Move, now: Date): [D1PreparedStatement, D1PreparedStatement] {
+  const at = now.toISOString();
+  return [
+    db
+      .prepare(
+        `${INSERT_EVENT} SELECT ?, id, 'status_changed', status, ?, ?, NULL, ? FROM task WHERE id = ? AND status = ?`,
+      )
+      .bind(newId(now), move.to, move.actor, at, move.task_id, move.from),
+    db
+      .prepare(
+        "UPDATE task SET status = ?, last_touched_at = COALESCE(?, last_touched_at), updated_at = ? WHERE id = ? AND status = ?",
+      )
+      .bind(move.to, move.actor === "user" ? at : null, at, move.task_id, move.from),
+  ];
 }
 
 export async function createTask(db: D1Database, fields: TaskFields, now: Date): Promise<Task> {
