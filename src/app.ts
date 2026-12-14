@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { accessAuth } from "./auth";
 import { isTaskStatus, type TaskFields } from "./domain/task";
 import { isReviewAction } from "./domain/review";
 import { sortTask, weeklyReview } from "./review";
@@ -19,6 +20,7 @@ export type Deps = {
 
 export function createApp(deps: Deps) {
   const app = new Hono<{ Bindings: Env }>();
+  app.use("/api/*", accessAuth);
 
   app.post("/api/tasks", async (c) => {
     const fields = parseNewTask(await readJson(c.req.raw));
