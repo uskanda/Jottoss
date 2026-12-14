@@ -4,6 +4,7 @@ verify: typecheck test
 
 typecheck:
 	./node_modules/.bin/tsc -p .
+	./node_modules/.bin/tsc -p cli
 
 test:
 	./node_modules/.bin/vitest run
