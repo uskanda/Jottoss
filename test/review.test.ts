@@ -29,3 +29,21 @@ it("レビューで提示したタスクは28日間候補に出ない", async ()
   jt.setNow("2027-01-04T01:00:00Z"); // 28日後 (2027-W01)
   expect(await reviewTitles(jt)).toEqual(["A"]);
 });
+
+it("レビューの対象は同じ週の中で変わらない", async () => {
+  const jt = jottoss("2026-12-01T01:00:00Z");
+  for (const title of ["1", "2", "3", "4", "5", "6", "7", "8"]) await jt.add(title);
+  await runCron("2026-12-07T18:00:00Z"); // 8件とも寝かせになる
+
+  jt.setNow("2026-12-14T01:00:00Z"); // 月曜
+  jt.setRandom(() => 0);
+  const first = await reviewTitles(jt);
+
+  jt.setNow("2026-12-20T14:00:00Z"); // 同じ週の日曜 23:00
+  jt.setRandom(() => 0.99);
+  const again = await reviewTitles(jt);
+
+  expect(first.length).toBeGreaterThanOrEqual(3);
+  expect(first.length).toBeLessThanOrEqual(5);
+  expect(again).toEqual(first);
+});
