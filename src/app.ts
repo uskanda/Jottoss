@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { isTaskStatus, type TaskFields } from "./domain/task";
-import { countTasks, createTask, listTasks } from "./tasks";
+import { countTasks, createTask, getTask, listTasks, updateTask, type TaskChange } from "./tasks";
 
 export type Deps = {
   now: () => Date;
@@ -27,6 +27,16 @@ export function createApp(deps: Deps) {
     return c.json({ tasks, dormant_count });
   });
 
+  app.patch("/api/tasks/:id", async (c) => {
+    const change = parseTaskChange(await readJson(c.req.raw));
+    if (typeof change === "string") return c.json({ error: change }, 400);
+    const task = await getTask(c.env.DB, c.req.param("id"));
+    if (!task) return c.json({ error: "タスクが見つからない" }, 404);
+    const updated = await updateTask(c.env.DB, task, change, "user", deps.now());
+    if (!updated) return c.json({ error: `${task.status} から ${change.status} へは変えられない` }, 409);
+    return c.json({ task: updated });
+  });
+
   return app;
 }
 
@@ -48,12 +58,37 @@ function parseDate(value: unknown): string | null | undefined {
   return !Number.isNaN(d.getTime()) && d.toISOString().startsWith(value) ? value : undefined;
 }
 
+/** 本文にある項目だけを読む。不正な値があればエラーの文を返す。 */
+function parseFields(body: Body): Partial<TaskFields> | string {
+  const fields: Partial<TaskFields> = {};
+  if ("title" in body) {
+    const title = typeof body.title === "string" ? body.title.trim() : "";
+    if (!title) return "title は空にできない";
+    fields.title = title;
+  }
+  if ("memo" in body) fields.memo = body.memo === null ? null : String(body.memo);
+  for (const key of ["hard_due", "soft_target"] as const) {
+    if (!(key in body)) continue;
+    const date = parseDate(body[key]);
+    if (date === undefined) return `${key} は YYYY-MM-DD か null で指定する`;
+    fields[key] = date;
+  }
+  return fields;
+}
+
 function parseNewTask(body: Body): TaskFields | string {
-  const title = typeof body.title === "string" ? body.title.trim() : "";
-  if (!title) return "title は空にできない";
-  const memo = body.memo === undefined || body.memo === null ? null : String(body.memo);
-  const hard_due = body.hard_due === undefined ? null : parseDate(body.hard_due);
-  const soft_target = body.soft_target === undefined ? null : parseDate(body.soft_target);
-  if (hard_due === undefined || soft_target === undefined) return "日付は YYYY-MM-DD で指定する";
-  return { title, memo, hard_due, soft_target };
+  const fields = parseFields(body);
+  if (typeof fields === "string") return fields;
+  if (fields.title === undefined) return "title は空にできない";
+  return { memo: null, hard_due: null, soft_target: null, ...fields, title: fields.title };
+}
+
+function parseTaskChange(body: Body): TaskChange | string {
+  const fields = parseFields(body);
+  if (typeof fields === "string") return fields;
+  if (!("status" in body)) {
+    return Object.keys(fields).length > 0 ? { fields } : "変更する項目が無い";
+  }
+  if (!isTaskStatus(body.status)) return `status が不正である: ${String(body.status)}`;
+  return { fields, status: body.status };
 }

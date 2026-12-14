@@ -1,5 +1,5 @@
 import { newId } from "./domain/id";
-import type { Move, Task, TaskFields, TaskStatus } from "./domain/task";
+import { planMove, type Move, type Mover, type Task, type TaskFields, type TaskStatus } from "./domain/task";
 
 export type TaskEvent = { task_id: string; at: string } & (
   | { kind: "created" }
@@ -65,4 +65,42 @@ export async function listTasks(db: D1Database, status: TaskStatus): Promise<Tas
 export async function countTasks(db: D1Database, status: TaskStatus): Promise<number> {
   const row = await db.prepare("SELECT count(*) AS n FROM task WHERE status = ?").bind(status).first<{ n: number }>();
   return row?.n ?? 0;
+}
+
+export async function getTask(db: D1Database, id: string): Promise<Task | null> {
+  return db.prepare("SELECT * FROM task WHERE id = ?").bind(id).first<Task>();
+}
+
+export type TaskChange = { fields: Partial<TaskFields>; status?: TaskStatus };
+
+/**
+ * 本人による編集と状態の変更を1つの batch で書く。
+ * 遷移表に無い状態の変更と、書く直前に別の変更で状態が変わっていた場合は null を返す。
+ */
+export async function updateTask(
+  db: D1Database,
+  task: Task,
+  change: TaskChange,
+  by: Exclude<Mover, "cron">,
+  now: Date,
+): Promise<Task | null> {
+  const at = now.toISOString();
+  const statements: D1PreparedStatement[] = [];
+  const columns = Object.keys(change.fields) as (keyof TaskFields)[];
+  if (columns.length > 0) {
+    statements.push(
+      db
+        .prepare(`UPDATE task SET ${columns.map((c) => `${c} = ?`).join(", ")}, last_touched_at = ?, updated_at = ? WHERE id = ?`)
+        .bind(...columns.map((c) => change.fields[c] ?? null), at, at, task.id),
+      eventStatement(db, { kind: "edited", task_id: task.id, at }),
+    );
+  }
+  if (change.status !== undefined) {
+    const move = planMove(by, task, change.status);
+    if (!move) return null;
+    statements.push(...moveStatements(db, move, now));
+  }
+  const results = await db.batch(statements);
+  if (change.status !== undefined && results.at(-1)?.meta.changes === 0) return null;
+  return getTask(db, task.id);
 }
