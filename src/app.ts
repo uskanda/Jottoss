@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { isTaskStatus, type TaskFields } from "./domain/task";
+import { weeklyReview } from "./review";
 import {
   countTasks,
   createTask,
@@ -44,6 +45,8 @@ export function createApp(deps: Deps) {
     if (!updated) return c.json({ error: `${task.status} から ${change.status} へは変えられない` }, 409);
     return c.json({ task: updated });
   });
+
+  app.get("/api/review", async (c) => c.json(await weeklyReview(c.env.DB, deps.now(), deps.random)));
 
   return app;
 }

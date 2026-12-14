@@ -24,3 +24,13 @@ export function tokyoDayStart(date: string): Date {
 export function daysAgoBoundary(now: Date, days: number): string {
   return tokyoDayStart(addDays(tokyoDate(now), 1 - days)).toISOString();
 }
+
+/** 東京の日付で数えた ISO 週（月曜始まり）。例: 2026-W51 */
+export function isoWeek(at: Date): string {
+  const date = new Date(`${tokyoDate(at)}T00:00:00Z`);
+  const weekday = (date.getUTCDay() + 6) % 7; // 月曜 = 0
+  const thursday = new Date(date.getTime() + (3 - weekday) * DAY_MS); // ISO 週の年は木曜で決まる
+  const year = thursday.getUTCFullYear();
+  const week = Math.floor((thursday.getTime() - Date.UTC(year, 0, 1)) / DAY_MS / 7) + 1;
+  return `${year}-W${String(week).padStart(2, "0")}`;
+}

@@ -1,22 +1,39 @@
 import { newId } from "./domain/id";
-import { planMove, type Move, type Mover, type Task, type TaskFields, type TaskStatus } from "./domain/task";
+import {
+  planMove,
+  type Actor,
+  type Move,
+  type Mover,
+  type Task,
+  type TaskFields,
+  type TaskStatus,
+} from "./domain/task";
 
 export type TaskEvent = { task_id: string; at: string } & (
   | { kind: "created" }
   | { kind: "edited" }
+  | { kind: "status_changed"; from: TaskStatus; to: TaskStatus; actor: Actor }
   | { kind: "presented"; review_week: string }
 );
 
-const INSERT_EVENT =
-  "INSERT INTO task_event (id, task_id, kind, from_status, to_status, actor, review_week, at)";
+/** 追記を効かせる条件。SQL の WHERE 句とその値。 */
+export type Guard = { where: string; params: string[] };
 
-// task_event への追記。状態を変える書き込みと同じ batch に入れる。
-export function eventStatement(db: D1Database, e: TaskEvent): D1PreparedStatement {
-  const to = e.kind === "created" ? "active" : null;
+/**
+ * task_event への追記。状態を変える書き込みと同じ batch に入れる。
+ * guard を渡すと、その条件を満たすときだけ追記する。
+ */
+export function eventStatement(db: D1Database, e: TaskEvent, guard: Guard = { where: "1", params: [] }) {
+  const from = e.kind === "status_changed" ? e.from : null;
+  const to = e.kind === "status_changed" ? e.to : e.kind === "created" ? "active" : null;
+  const actor = e.kind === "status_changed" ? e.actor : "user";
   const week = e.kind === "presented" ? e.review_week : null;
   return db
-    .prepare(`${INSERT_EVENT} VALUES (?, ?, ?, NULL, ?, 'user', ?, ?)`)
-    .bind(newId(new Date(e.at)), e.task_id, e.kind, to, week, e.at);
+    .prepare(
+      `INSERT INTO task_event (id, task_id, kind, from_status, to_status, actor, review_week, at)
+       SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE ${guard.where}`,
+    )
+    .bind(newId(new Date(e.at)), e.task_id, e.kind, from, to, actor, week, e.at, ...guard.params);
 }
 
 /**
@@ -26,12 +43,12 @@ export function eventStatement(db: D1Database, e: TaskEvent): D1PreparedStatemen
  */
 export function moveStatements(db: D1Database, move: Move, now: Date): [D1PreparedStatement, D1PreparedStatement] {
   const at = now.toISOString();
+  const event: TaskEvent = { kind: "status_changed", task_id: move.task_id, from: move.from, to: move.to, actor: move.actor, at };
   return [
-    db
-      .prepare(
-        `${INSERT_EVENT} SELECT ?, id, 'status_changed', status, ?, ?, NULL, ? FROM task WHERE id = ? AND status = ?`,
-      )
-      .bind(newId(now), move.to, move.actor, at, move.task_id, move.from),
+    eventStatement(db, event, {
+      where: "EXISTS (SELECT 1 FROM task WHERE id = ? AND status = ?)",
+      params: [move.task_id, move.from],
+    }),
     db
       .prepare(
         "UPDATE task SET status = ?, last_touched_at = COALESCE(?, last_touched_at), updated_at = ? WHERE id = ? AND status = ?",
