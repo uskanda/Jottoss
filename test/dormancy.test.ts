@@ -31,3 +31,14 @@ it("寝かせの日数は Asia/Tokyo の日付で数える", async () => {
   await runCron("2026-12-08T15:00:00Z"); // 東京 12-09 00:00
   expect(titles(await jt.list())).toEqual([]);
 });
+
+it("ハード期限のあるタスクは寝かせに移らない", async () => {
+  const jt = jottoss("2026-12-01T01:00:00Z");
+  await jt.add("確定申告を出す", { hard_due: "2027-03-15" });
+  await jt.add("期限の無いタスク");
+
+  await runCron("2026-12-31T18:00:00Z"); // 30日後
+
+  expect(titles(await jt.list())).toEqual(["確定申告を出す"]);
+  expect(titles(await jt.list("?status=dormant"))).toEqual(["期限の無いタスク"]);
+});
