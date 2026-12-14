@@ -62,3 +62,21 @@ it("レビューで続けたタスクは active に戻り7日間は寝かせに�
   await runCron("2026-12-12T18:00:00Z"); // 続けてから東京の日付で6日目
   expect(titles(await jt.list())).toEqual(["続けるタスク"]);
 });
+
+it("捨てた件数を今週の成果として返す", async () => {
+  const jt = jottoss("2026-11-25T01:00:00Z");
+  const ids: string[] = [];
+  for (const title of ["捨てる1", "捨てる2", "残す"]) ids.push((await jt.add(title)).body.task.id);
+  const direct = (await jt.add("一覧から捨てる")).body.task.id;
+  await runCron("2026-12-01T18:00:00Z");
+
+  jt.setNow("2026-12-07T01:00:00Z"); // 月曜 (2026-W50)
+  await jt.review();
+  expect((await jt.sort(ids[0]!, "drop")).body.dropped_this_week).toBe(1);
+  expect((await jt.sort(ids[1]!, "drop")).body.dropped_this_week).toBe(2);
+  await jt.patch(direct, { status: "dropped" });
+  expect((await jt.review()).body.dropped_this_week).toBe(3);
+
+  jt.setNow("2026-12-14T01:00:00Z"); // 翌週
+  expect((await jt.review()).body.dropped_this_week).toBe(0);
+});
