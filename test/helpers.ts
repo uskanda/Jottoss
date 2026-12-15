@@ -1,6 +1,6 @@
 import { createExecutionContext, createScheduledController, waitOnExecutionContext } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import { createApp } from "../src/app";
+import { createApp, type Deps } from "../src/app";
 import worker from "../src/index";
 
 type Json = Record<string, any>;
@@ -9,10 +9,10 @@ export type Reply = { status: number; body: Json };
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 // API を外から叩く利用者の視点で、時計と乱数だけを差し替えたアプリを作る。
-export function jottoss(start: string, options: { env?: Partial<Env> } = {}) {
+export function jottoss(start: string, options: { env?: Partial<Env>; accessKeys?: Deps["accessKeys"] } = {}) {
   let now = new Date(start);
   let random = () => 0.5;
-  const app = createApp({ now: () => now, random: () => random() });
+  const app = createApp({ now: () => now, random: () => random(), accessKeys: options.accessKeys });
   const bindings = { ...env, ...options.env };
 
   async function call(method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<Reply> {
