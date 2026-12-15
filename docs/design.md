@@ -231,7 +231,10 @@ LLMとGoogleカレンダーはフェーズ2で追加する外部連携である�
 | Web/PWA | Cloudflare Access（本人のアカウントのみ許可） | Workers側で Access のJWTを検証する |
 | CLI / Claude / スクリプト | Cloudflare Access の Service Token | 用途ごとに発行し、Access で失効させる。Workers側の検証は Web と同じ |
 
-Service Token で CLI から API を呼べることは、実装の前に確かめる。
+Access は、Service Token の要求にも本人の要求と同じ `Cf-Access-Jwt-Assertion` を付ける（Cloudflare のドキュメントで確認した）。
+Service Token のJWTは `sub` が空で、`common_name` に Client ID が入る。
+Service Token を通すポリシーは、アクションを Service Auth にする。
+本番で CLI から API を呼べることは、デプロイの後に確かめる。
 
 ### APIの初期エンドポイント
 

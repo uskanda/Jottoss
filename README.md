@@ -26,7 +26,8 @@ Jottossは、続けることを最優先にした個人用のToDoアプリであ
 フェーズ1（MVP）を実装した。
 投入・寝かせ・週次レビューは、ローカルの `wrangler dev` で動く。
 本番のD1・Cloudflare Access・デプロイは、まだ用意していない。
-認証は仮の実装で、Service Token の動作を確かめた後に見直す。
+認証は、Access が付けるJWTを Worker で検証する。
+Service Token の呼び出しにも同じJWTが付くことは Cloudflare のドキュメントで確かめたが、本番ではまだ確かめていない。
 
 ## 開発
 
@@ -80,7 +81,13 @@ alias jt="node ~/Apps/jottoss/cli/jt.ts"
 
 ### 本番に出す前に必要なこと
 
-1. `wrangler d1 create jottoss` でD1を作り、`wrangler.toml` の `database_id` を置き換える。
-2. `wrangler d1 migrations apply jottoss --remote` でスキーマを当てる。
-3. Cloudflare Access のアプリで Worker のホスト名全体を守り、`ACCESS_TEAM_DOMAIN` と `ACCESS_AUD` を設定する。
-4. CLI 用の Service Token を発行し、Access のポリシーで許可する。
+1. `wrangler login` で Cloudflare にログインする。
+2. `wrangler d1 create jottoss` でD1を作り、`wrangler.toml` の `database_id` を置き換える。
+3. `make deploy` で、スキーマを本番のD1に当ててから Worker を出す。
+   この時点では `ACCESS_AUD` が空なので、API はすべて 401 を返す。
+4. Cloudflare Zero Trust で、Worker のホスト名全体を守る Access のアプリ（Self-hosted）を作る。
+   本人のメールアドレスだけを通す Allow のポリシーを付ける。
+5. CLI 用の Service Token を発行し、同じアプリに、アクションが Service Auth のポリシーで許可する。
+   Allow のポリシーに Service Token を入れても、ログイン画面に飛ばされる。
+6. `wrangler.toml` の `ACCESS_TEAM_DOMAIN` と `ACCESS_AUD` を設定し、もう一度 `make deploy` する。
+7. Service Token を `~/.config/jottoss/config.json` に置き、`jt ls` が通ることを確かめる。
