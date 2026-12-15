@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { accessAuth } from "./auth";
+import { accessAuth, type AccessKeys } from "./auth";
 import { isTaskStatus, type TaskFields } from "./domain/task";
 import { isReviewAction } from "./domain/review";
 import { sortTask, weeklyReview } from "./review";
@@ -16,11 +16,13 @@ import {
 export type Deps = {
   now: () => Date;
   random: () => number;
+  /** テストで Access の公開鍵を差し替える。省くと Access から取る。 */
+  accessKeys?: AccessKeys;
 };
 
 export function createApp(deps: Deps) {
   const app = new Hono<{ Bindings: Env }>();
-  app.use("/api/*", accessAuth);
+  app.use("/api/*", accessAuth(deps.accessKeys));
 
   app.post("/api/tasks", async (c) => {
     const fields = parseNewTask(await readJson(c.req.raw));
