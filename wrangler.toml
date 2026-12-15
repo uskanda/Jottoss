@@ -2,6 +2,11 @@ name = "jottoss"
 main = "src/index.ts"
 compatibility_date = "2026-12-01"
 
+# 入口を独自ドメインだけにする。workers.dev を開けたままだと、Access を通らない入口が残る。
+workers_dev = false
+preview_urls = false
+routes = [{ pattern = "jottoss.uskan.dev", custom_domain = true }]
+
 # PWA と API を同じ Worker から配る。Access のアプリ1つで両方を守るため。
 [assets]
 directory = "./public"

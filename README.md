@@ -72,7 +72,7 @@ alias jt="node ~/Apps/jottoss/cli/jt.ts"
 環境変数 `JOTTOSS_CONFIG` で別のファイルを指定できる。
 
 ```json
-{ "url": "https://jottoss.example.com", "clientId": "<Service Token の Client ID>", "clientSecret": "<Client Secret>" }
+{ "url": "https://jottoss.uskan.dev", "clientId": "<Service Token の Client ID>", "clientSecret": "<Client Secret>" }
 ```
 
 ローカルの `wrangler dev` に向けるときは `{"url": "http://localhost:8787"}` だけでよい。
@@ -85,7 +85,7 @@ alias jt="node ~/Apps/jottoss/cli/jt.ts"
 2. `wrangler d1 create jottoss` でD1を作り、`wrangler.toml` の `database_id` を置き換える。
 3. `make deploy` で、スキーマを本番のD1に当ててから Worker を出す。
    この時点では `ACCESS_AUD` が空なので、API はすべて 401 を返す。
-4. Cloudflare Zero Trust で、Worker のホスト名全体を守る Access のアプリ（Self-hosted）を作る。
+4. Cloudflare Zero Trust で、`jottoss.uskan.dev` 全体を守る Access のアプリ（Self-hosted）を作る。
    本人のメールアドレスだけを通す Allow のポリシーを付ける。
 5. CLI 用の Service Token を発行し、同じアプリに、アクションが Service Auth のポリシーで許可する。
    Allow のポリシーに Service Token を入れても、ログイン画面に飛ばされる。
