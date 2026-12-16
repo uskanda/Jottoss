@@ -1,0 +1,29 @@
+name = "jottoss"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+
+# 入口を独自ドメインだけにする。workers.dev を開けたままだと、Access を通らない入口が残る。
+workers_dev = false
+preview_urls = false
+routes = [{ pattern = "jottoss.uskan.dev", custom_domain = true }]
+
+# PWA と API を同じ Worker から配る。Access のアプリ1つで両方を守るため。
+[assets]
+directory = "./public"
+run_worker_first = ["/api/*"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "jottoss"
+database_id = "6270c13a-927d-481e-9a80-8b3a48cbe64a"
+migrations_dir = "migrations"
+
+# 毎日 03:00 (Asia/Tokyo) に寝かせ処理を動かす。
+[triggers]
+crons = ["0 18 * * *"]
+
+[vars]
+DORMANT_DAYS = "7"
+AUTH_MODE = "access"
+ACCESS_TEAM_DOMAIN = "solitary-haze-ceca.cloudflareaccess.com"
+ACCESS_AUD = "c007813d46b7bd2f87fa535d47c18af0ea3472bbec318c42003f53c13e6ea866"

@@ -1,0 +1,72 @@
+export const TASK_STATUSES = ["active", "dormant", "someday", "done", "dropped"] as const;
+export type TaskStatus = (typeof TASK_STATUSES)[number];
+
+/** task_event.actor に入る値。 */
+export type Actor = "user" | "cron";
+
+export type Task = {
+  id: string;
+  title: string;
+  memo: string | null;
+  status: TaskStatus;
+  hard_due: string | null; // YYYY-MM-DD (Asia/Tokyo)
+  soft_target: string | null; // YYYY-MM-DD (Asia/Tokyo)
+  last_touched_at: string; // ISO 8601 UTC。本人の操作でだけ進む
+  created_at: string;
+  updated_at: string;
+};
+
+export type TaskFields = Pick<Task, "title" | "memo" | "hard_due" | "soft_target">;
+
+export function isTaskStatus(value: unknown): value is TaskStatus {
+  return TASK_STATUSES.includes(value as TaskStatus);
+}
+
+/** 状態を変える操作の出どころ。本人の直接の操作、週次レビューの仕分け、Cron の3つ。 */
+export type Mover = "user" | "review" | "cron";
+
+/**
+ * 設計ドキュメントの状態遷移表。表に無い遷移は受け付けない。
+ * 週次レビューは寝かせ・いつかだけを仕分け、いつかのタスクに「いつか」をもう一度選べる。
+ */
+export const TRANSITIONS: Record<Mover, Record<TaskStatus, readonly TaskStatus[]>> = {
+  user: {
+    active: ["someday", "done", "dropped"],
+    dormant: ["active", "someday", "done", "dropped"],
+    someday: ["active", "done", "dropped"],
+    done: ["active"],
+    dropped: ["active"],
+  },
+  review: {
+    active: [],
+    dormant: ["active", "someday", "dropped"],
+    someday: ["active", "someday", "dropped"],
+    done: [],
+    dropped: [],
+  },
+  cron: {
+    active: ["dormant"],
+    dormant: [],
+    someday: [],
+    done: [],
+    dropped: [],
+  },
+};
+
+const ACTOR: Record<Mover, Actor> = { user: "user", review: "user", cron: "cron" };
+
+declare const checked: unique symbol;
+
+/** 遷移表で許された状態の変更。planMove でしか作れない。 */
+export type Move = {
+  readonly task_id: string;
+  readonly from: TaskStatus;
+  readonly to: TaskStatus;
+  readonly actor: Actor;
+  readonly [checked]: true;
+};
+
+export function planMove(by: Mover, task: Pick<Task, "id" | "status">, to: TaskStatus): Move | null {
+  if (!TRANSITIONS[by][task.status].includes(to)) return null;
+  return { task_id: task.id, from: task.status, to, actor: ACTOR[by] } as Move;
+}
