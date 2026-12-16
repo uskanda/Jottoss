@@ -6,15 +6,33 @@ import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
 
 type Config = { url: string; clientId?: string; clientSecret?: string };
-type Task = { id: string; title: string; status: string; hard_due: string | null; soft_target: string | null };
+type Task = {
+  id: string;
+  title: string;
+  status: string;
+  hard_due: string | null;
+  soft_target: string | null;
+  project_id: string | null;
+  tags: string[];
+};
+type Project = { id: string; name: string; status: string; tags: string[]; active_count: number };
 type ReviewTask = Task & { reviewed: boolean };
 
 const USAGE = `使い方:
-  jt add <タイトル> [--due YYYY-MM-DD] [--soft YYYY-MM-DD]   投入する（--due はハード期限、--soft は目安）
-  jt ls [--all]        active の一覧（--all は全状態）
+  jt add <タイトル> [--due 日付] [--soft 日付] [--project 名前] [--tag 名前]...
+                       投入する（--due はハード期限、--soft は目安。日付は YYYY-MM-DD）
+  jt ls [--all] [--project 名前|none] [--tag 名前]
+                       active の一覧（--all は全状態。絞り込むと全状態から探す）
   jt find <語>         状態に関係なくタイトルで探す
+  jt edit <id> [--title 文] [--memo 文] [--due 日付|none] [--soft 日付|none]
+               [--project 名前|none] [--tag 名前]... [--no-tags]
+                       直す。--tag は付け直しで、書いたタグだけが残る
   jt review            今週のレビュー（続ける / いつか / 捨てる）
   jt done <id>         完了にする（id は一覧に出る末尾6文字でよい）
+  jt project           プロジェクトの一覧（--all はアーカイブも）
+  jt project add <名前> [--tag 名前]...
+  jt project archive <名前>     アーカイブする（unarchive で戻す）
+  jt tags              使っているタグの一覧
 
 設定: ~/.config/jottoss/config.json に {"url": "...", "clientId": "...", "clientSecret": "..."} を置く。
 環境変数 JOTTOSS_CONFIG で設定ファイルの場所を変えられる。`;
@@ -66,10 +84,31 @@ async function api<T>(config: Config, method: string, path: string, body?: unkno
 
 const shortId = (id: string) => id.slice(-6).toLowerCase();
 
+/** プロジェクトの名前を引くための表。一覧を出す前に1回だけ読む。 */
+let projectNames = new Map<string, string>();
+
+async function loadProjects(config: Config): Promise<Project[]> {
+  const { projects } = await api<{ projects: Project[] }>(config, "GET", "/api/projects?status=all");
+  projectNames = new Map(projects.map((p) => [p.id, p.name]));
+  return projects;
+}
+
+/** 名前の完全一致か、1つに決まる部分一致でプロジェクトを選ぶ。 */
+async function resolveProject(config: Config, name: string): Promise<Project> {
+  const projects = await loadProjects(config);
+  const exact = projects.filter((p) => p.name === name);
+  const matches = exact.length > 0 ? exact : projects.filter((p) => p.name.includes(name));
+  if (matches.length === 1) return matches[0]!;
+  if (matches.length === 0) throw new CliError(`「${name}」というプロジェクトは無い。jt project で一覧を見る`);
+  throw new CliError(`「${name}」に当てはまるプロジェクトが複数ある: ${matches.map((p) => p.name).join("、")}`);
+}
+
 function line(task: Task): string {
   const parts = [shortId(task.id), task.title];
   const label = STATUS_LABEL[task.status];
   if (label) parts.push(`[${label}]`);
+  if (task.project_id) parts.push(`@${projectNames.get(task.project_id) ?? "?"}`);
+  if (task.tags.length > 0) parts.push(task.tags.map((t) => `#${t}`).join(" "));
   if (task.hard_due) parts.push(`期限 ${task.hard_due}`);
   if (task.soft_target) parts.push(`目安 ${task.soft_target}`);
   return parts.join("  ");
@@ -79,8 +118,28 @@ function takeOption(args: string[], name: string): string | undefined {
   const i = args.indexOf(name);
   if (i === -1) return undefined;
   const [, value] = args.splice(i, 2);
-  if (!value) throw new CliError(`${name} に日付を付ける`);
+  if (!value) throw new CliError(`${name} に値を付ける`);
   return value;
+}
+
+/** 何度も書ける指定を、書いた順にすべて取り出す。 */
+function takeOptions(args: string[], name: string): string[] {
+  const values: string[] = [];
+  for (let value = takeOption(args, name); value !== undefined; value = takeOption(args, name)) values.push(value);
+  return values;
+}
+
+function takeFlag(args: string[], name: string): boolean {
+  const i = args.indexOf(name);
+  if (i !== -1) args.splice(i, 1);
+  return i !== -1;
+}
+
+/** --project の値を project_id にする。none は未分類、指定が無ければ undefined。 */
+async function takeProject(config: Config, args: string[]): Promise<string | null | undefined> {
+  const name = takeOption(args, "--project");
+  if (name === undefined) return undefined;
+  return name === "none" ? null : (await resolveProject(config, name)).id;
 }
 
 /** 一覧に出る末尾6文字か、完全な id からタスクを1つ決める。 */
@@ -97,26 +156,34 @@ async function resolveTask(config: Config, given: string | undefined): Promise<T
 async function add(config: Config, args: string[]) {
   const hard_due = takeOption(args, "--due");
   const soft_target = takeOption(args, "--soft");
+  const project_id = await takeProject(config, args);
+  const tags = takeOptions(args, "--tag");
   const title = args.join(" ").trim();
   if (!title) throw new CliError("タイトルを書く。例: jt add 税金の書類を出す");
-  const { task } = await api<{ task: Task }>(config, "POST", "/api/tasks", { title, hard_due, soft_target });
+  const { task } = await api<{ task: Task }>(config, "POST", "/api/tasks", { title, hard_due, soft_target, project_id, tags });
   console.log(`入れました: ${line(task)}`);
 }
 
 async function ls(config: Config, args: string[]) {
-  const all = args.includes("--all");
-  const { tasks, dormant_count } = await api<{ tasks: Task[]; dormant_count: number }>(
-    config,
-    "GET",
-    all ? "/api/tasks?status=all" : "/api/tasks",
-  );
-  console.log(tasks.length > 0 ? tasks.map(line).join("\n") : all ? "タスクはまだありません。" : "今やるものはありません。");
-  if (!all && dormant_count > 0) console.log(`\n寝かせ ${dormant_count}件（jt ls --all で全部を見る）`);
+  const all = takeFlag(args, "--all");
+  const query = new URLSearchParams();
+  const project = takeOption(args, "--project");
+  if (project !== undefined) query.set("project", project === "none" ? "none" : (await resolveProject(config, project)).id);
+  else await loadProjects(config);
+  const tag = takeOption(args, "--tag");
+  if (tag !== undefined) query.set("tag", tag);
+  const narrowed = query.size > 0;
+  if (all) query.set("status", "all");
+  const { tasks, dormant_count } = await api<{ tasks: Task[]; dormant_count: number }>(config, "GET", `/api/tasks?${query}`);
+  const empty = narrowed ? "当てはまるタスクはありません。" : all ? "タスクはまだありません。" : "今やるものはありません。";
+  console.log(tasks.length > 0 ? tasks.map(line).join("\n") : empty);
+  if (!all && !narrowed && dormant_count > 0) console.log(`\n寝かせ ${dormant_count}件（jt ls --all で全部を見る）`);
 }
 
 async function find(config: Config, args: string[]) {
   const q = args.join(" ").trim();
   if (!q) throw new CliError("探す語を書く。例: jt find 税金");
+  await loadProjects(config);
   const { tasks } = await api<{ tasks: Task[] }>(config, "GET", `/api/tasks?q=${encodeURIComponent(q)}`);
   console.log(tasks.length > 0 ? tasks.map(line).join("\n") : `「${q}」を含むタスクはありません。`);
 }
@@ -125,6 +192,63 @@ async function done(config: Config, args: string[]) {
   const task = await resolveTask(config, args[0]);
   const { task: updated } = await api<{ task: Task }>(config, "PATCH", `/api/tasks/${task.id}`, { status: "done" });
   console.log(`完了にしました: ${line(updated)}`);
+}
+
+const dateOrNone = (value: string | undefined) => (value === "none" ? null : value);
+
+async function edit(config: Config, args: string[]) {
+  const change: Record<string, unknown> = {
+    title: takeOption(args, "--title"),
+    memo: dateOrNone(takeOption(args, "--memo")),
+    hard_due: dateOrNone(takeOption(args, "--due")),
+    soft_target: dateOrNone(takeOption(args, "--soft")),
+    project_id: await takeProject(config, args),
+  };
+  const tags = takeOptions(args, "--tag");
+  if (takeFlag(args, "--no-tags")) change.tags = [];
+  else if (tags.length > 0) change.tags = tags;
+  if (Object.values(change).every((v) => v === undefined)) throw new CliError("直す項目を書く。例: jt edit a1b2c3 --due 2027-03-15");
+  const task = await resolveTask(config, args[0]);
+  const { task: updated } = await api<{ task: Task }>(config, "PATCH", `/api/tasks/${task.id}`, change);
+  await loadProjects(config);
+  console.log(`直しました: ${line(updated)}`);
+}
+
+function projectLine(p: Project): string {
+  const parts = [p.name, `今やる ${p.active_count}件`];
+  if (p.status === "archived") parts.push("[アーカイブ]");
+  if (p.tags.length > 0) parts.push(p.tags.map((t) => `#${t}`).join(" "));
+  return parts.join("  ");
+}
+
+async function project(config: Config, args: string[]) {
+  const [sub, ...rest] = args;
+  if (sub === "add") {
+    const tags = takeOptions(rest, "--tag");
+    const name = rest.join(" ").trim();
+    if (!name) throw new CliError("名前を書く。例: jt project add 確定申告");
+    const { project: created } = await api<{ project: Project }>(config, "POST", "/api/projects", { name, tags });
+    console.log(`作りました: ${projectLine(created)}`);
+    return;
+  }
+  if (sub === "archive" || sub === "unarchive") {
+    const name = rest.join(" ").trim();
+    if (!name) throw new CliError(`名前を書く。例: jt project ${sub} 確定申告`);
+    const target = await resolveProject(config, name);
+    const status = sub === "archive" ? "archived" : "active";
+    const { project: updated } = await api<{ project: Project }>(config, "PATCH", `/api/projects/${target.id}`, { status });
+    console.log(`${sub === "archive" ? "アーカイブしました" : "戻しました"}: ${projectLine(updated)}`);
+    return;
+  }
+  if (sub !== undefined && sub !== "ls" && sub !== "--all") throw new CliError(`知らないコマンド: project ${sub}\n\n${USAGE}`);
+  const all = args.includes("--all");
+  const { projects } = await api<{ projects: Project[] }>(config, "GET", `/api/projects${all ? "?status=all" : ""}`);
+  console.log(projects.length > 0 ? projects.map(projectLine).join("\n") : "プロジェクトはまだありません。jt project add <名前> で作れます。");
+}
+
+async function tags(config: Config) {
+  const { tags: list } = await api<{ tags: { name: string; count: number }[] }>(config, "GET", "/api/tags");
+  console.log(list.length > 0 ? list.map((t) => `#${t.name}  ${t.count}件`).join("\n") : "タグはまだありません。");
 }
 
 const REVIEW_KEYS: Record<string, { action: string; label: string }> = {
@@ -139,6 +263,7 @@ async function review(config: Config) {
     tasks: ReviewTask[];
     dropped_this_week: number;
   }>(config, "GET", "/api/review");
+  await loadProjects(config);
   const pending = tasks.filter((t) => !t.reviewed);
   console.log(`今週のレビュー (${week})`);
   if (pending.length === 0) {
@@ -182,7 +307,16 @@ async function main(argv: string[]) {
     console.log(USAGE);
     return;
   }
-  const commands: Record<string, (config: Config, args: string[]) => Promise<void>> = { add, ls, find, review, done };
+  const commands: Record<string, (config: Config, args: string[]) => Promise<void>> = {
+    add,
+    ls,
+    find,
+    edit,
+    review,
+    done,
+    project,
+    tags,
+  };
   const run = commands[command];
   if (!run) throw new CliError(`知らないコマンド: ${command}\n\n${USAGE}`);
   await run(await loadConfig(), args);
