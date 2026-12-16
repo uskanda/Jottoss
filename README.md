@@ -23,11 +23,19 @@ Jottossは、続けることを最優先にした個人用のToDoアプリであ
 
 ## 状態
 
-フェーズ1（MVP）を実装した。
-投入・寝かせ・週次レビューは、ローカルの `wrangler dev` で動く。
-本番のD1・Cloudflare Access・デプロイは、まだ用意していない。
-認証は、Access が付けるJWTを Worker で検証する。
-Service Token の呼び出しにも同じJWTが付くことは Cloudflare のドキュメントで確かめたが、本番ではまだ確かめていない。
+フェーズ1（MVP）は `https://jottoss.uskan.dev` で動いている。
+投入・寝かせ・週次レビューが使え、Cloudflare Access が全体を守る。
+
+フェーズ2は前半を実装した。本番にはまだ出していない。
+
+| 機能 | 状態 |
+| --- | --- |
+| プロジェクトとタグ | 実装した（API・CLI・PWA） |
+| PWA でのタスクの編集（メモ・期限・プロジェクト・タグ） | 実装した |
+| PWA のオフライン投入 | 実装した |
+| LLM提案、Googleカレンダー同期、プッシュ通知 | まだ。所有者の決定が要る |
+
+決定の一覧は [plans/phase2-projects-tags/decisions.md](plans/phase2-projects-tags/decisions.md) にある。
 
 ## 開発
 
@@ -76,10 +84,26 @@ alias jt="node ~/Apps/jottoss/cli/jt.ts"
 ```
 
 ローカルの `wrangler dev` に向けるときは `{"url": "http://localhost:8787"}` だけでよい。
-コマンドは `jt add`、`jt ls [--all]`、`jt find`、`jt review`、`jt done <id>` である。
-`jt help` で使い方を表示する。
+| コマンド | 用途 |
+| --- | --- |
+| `jt add <タイトル> [--due 日付] [--soft 日付] [--project 名前] [--tag 名前]...` | 投入する |
+| `jt ls [--all] [--project 名前\|none] [--tag 名前]` | 一覧。絞り込むと全状態から探す |
+| `jt find <語>` | タイトルで探す |
+| `jt edit <id> [--title 文] [--memo 文] [--due 日付\|none] [--project 名前\|none] [--tag 名前]... [--no-tags]` | 直す |
+| `jt review` | 今週のレビュー |
+| `jt done <id>` | 完了にする |
+| `jt project`、`jt project add <名前>`、`jt project archive <名前>` | プロジェクトの一覧・作成・アーカイブ |
+| `jt tags` | 使っているタグの一覧 |
 
-### 本番に出す前に必要なこと
+プロジェクトは名前の一部でも指定できる。`jt help` で使い方を表示する。
+
+### 本番に出す
+
+`make deploy` で、verify の後に本番のD1へマイグレーションを当てて Worker を出す。
+
+### 本番を一から用意する手順
+
+今の本番は用意済みである。作り直すときは次の順に行う。
 
 1. `wrangler login` で Cloudflare にログインする。
 2. `wrangler d1 create jottoss` でD1を作り、`wrangler.toml` の `database_id` を置き換える。
