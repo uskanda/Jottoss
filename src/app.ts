@@ -29,8 +29,11 @@ export function createApp(deps: Deps) {
   app.post("/api/tasks", async (c) => {
     const parsed = parseNewTask(await readJson(c.req.raw));
     if (typeof parsed === "string") return c.json({ error: parsed }, 400);
+    // 端末が id を決めて送ったものは、送り直しても同じ1件を返す。
+    const sent = parsed.id ? await getTask(c.env.DB, parsed.id) : null;
+    if (sent) return c.json({ task: sent });
     if (await missingProject(c.env.DB, parsed.fields.project_id)) return c.json({ error: NO_PROJECT }, 400);
-    const task = await createTask(c.env.DB, parsed.fields, parsed.tags, deps.now());
+    const task = await createTask(c.env.DB, parsed.fields, parsed.tags, deps.now(), parsed.id);
     return c.json({ task }, 201);
   });
 
@@ -185,11 +188,14 @@ function parseFields(body: Body): Partial<TaskFields> | string {
   return fields;
 }
 
-function parseNewTask(body: Body): { fields: TaskFields; tags: string[] } | string {
+const ULID = /^[0-9A-HJKMNP-TV-Z]{26}$/;
+
+function parseNewTask(body: Body): { fields: TaskFields; tags: string[]; id?: string } | string {
+  if (body.id !== undefined && (typeof body.id !== "string" || !ULID.test(body.id))) return "id は ULID で指定する";
   const change = parseTaskChange({ ...body, status: undefined, title: body.title ?? "" });
   if (typeof change === "string") return change;
   const fields = { memo: null, hard_due: null, soft_target: null, project_id: null, ...change.fields };
-  return { fields: { ...fields, title: fields.title! }, tags: change.tags ?? [] };
+  return { fields: { ...fields, title: fields.title! }, tags: change.tags ?? [], id: body.id };
 }
 
 function parseTaskChange(body: Body): TaskChange | string {

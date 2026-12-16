@@ -67,9 +67,9 @@ export function toTask<R extends TaskRow>(row: R): Omit<R, "tags"> & { tags: str
   return { ...row, tags: JSON.parse(row.tags) as string[] };
 }
 
-export async function createTask(db: D1Database, fields: TaskFields, tags: string[], now: Date): Promise<Task> {
+/** id は端末が決めたものを使える。送り直しで同じタスクを2件作らないためである。 */
+export async function createTask(db: D1Database, fields: TaskFields, tags: string[], now: Date, id = newId(now)): Promise<Task> {
   const at = now.toISOString();
-  const id = newId(now);
   await db.batch([
     db
       .prepare(
