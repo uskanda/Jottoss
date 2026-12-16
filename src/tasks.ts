@@ -8,6 +8,7 @@ import {
   type TaskFields,
   type TaskStatus,
 } from "./domain/task";
+import { retagStatements, tagsColumn } from "./tags";
 
 export type TaskEvent = { task_id: string; at: string } & (
   | { kind: "created" }
@@ -57,22 +58,35 @@ export function moveStatements(db: D1Database, move: Move, now: Date): [D1Prepar
   ];
 }
 
-export async function createTask(db: D1Database, fields: TaskFields, now: Date): Promise<Task> {
+/** タスクを読む SELECT。tags は確定したタグの名前の JSON 配列で、toTask で配列に直す。 */
+export const TASK_COLUMNS = `task.*, ${tagsColumn("task")} AS tags`;
+
+export type TaskRow = Omit<Task, "tags"> & { tags: string };
+
+export function toTask<R extends TaskRow>(row: R): Omit<R, "tags"> & { tags: string[] } {
+  return { ...row, tags: JSON.parse(row.tags) as string[] };
+}
+
+export async function createTask(db: D1Database, fields: TaskFields, tags: string[], now: Date): Promise<Task> {
   const at = now.toISOString();
-  const task: Task = { id: newId(now), ...fields, status: "active", last_touched_at: at, created_at: at, updated_at: at };
+  const id = newId(now);
   await db.batch([
     db
       .prepare(
-        "INSERT INTO task (id, title, memo, status, hard_due, soft_target, last_touched_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO task (id, title, memo, status, hard_due, soft_target, project_id, last_touched_at, created_at, updated_at) VALUES (?, ?, ?, 'active', ?, ?, ?, ?, ?, ?)",
       )
-      .bind(task.id, task.title, task.memo, task.status, task.hard_due, task.soft_target, at, at, at),
-    eventStatement(db, { kind: "created", task_id: task.id, at }),
+      .bind(id, fields.title, fields.memo, fields.hard_due, fields.soft_target, fields.project_id, at, at, at),
+    eventStatement(db, { kind: "created", task_id: id, at }),
+    ...retagStatements(db, "task", id, tags, now),
   ]);
-  return task;
+  return (await getTask(db, id))!;
 }
 
-/** status が null なら全状態を対象にする。q はタイトルの部分一致で、英字の大小は区別しない。 */
-export type ListFilter = { status: TaskStatus | null; q: string | null };
+/**
+ * status が null なら全状態を対象にする。q はタイトルの部分一致で、英字の大小は区別しない。
+ * project は id か、未分類を指す "none"。tag はタグの名前。
+ */
+export type ListFilter = { status: TaskStatus | null; q: string | null; project: string | null; tag: string | null };
 
 export async function listTasks(db: D1Database, filter: ListFilter): Promise<Task[]> {
   const where = ["1 = 1"];
@@ -85,11 +99,23 @@ export async function listTasks(db: D1Database, filter: ListFilter): Promise<Tas
     where.push("instr(lower(title), lower(?)) > 0");
     params.push(filter.q);
   }
+  if (filter.project === "none") {
+    where.push("project_id IS NULL");
+  } else if (filter.project) {
+    where.push("project_id = ?");
+    params.push(filter.project);
+  }
+  if (filter.tag) {
+    where.push(
+      "EXISTS (SELECT 1 FROM task_tag l JOIN tag ON tag.id = l.tag_id WHERE l.task_id = task.id AND l.state = 'confirmed' AND tag.name = ?)",
+    );
+    params.push(filter.tag);
+  }
   const { results } = await db
-    .prepare(`SELECT * FROM task WHERE ${where.join(" AND ")} ORDER BY created_at DESC, id DESC`)
+    .prepare(`SELECT ${TASK_COLUMNS} FROM task WHERE ${where.join(" AND ")} ORDER BY created_at DESC, id DESC`)
     .bind(...params)
-    .all<Task>();
-  return results;
+    .all<TaskRow>();
+  return results.map(toTask);
 }
 
 export async function countTasks(db: D1Database, status: TaskStatus): Promise<number> {
@@ -98,10 +124,12 @@ export async function countTasks(db: D1Database, status: TaskStatus): Promise<nu
 }
 
 export async function getTask(db: D1Database, id: string): Promise<Task | null> {
-  return db.prepare("SELECT * FROM task WHERE id = ?").bind(id).first<Task>();
+  const row = await db.prepare(`SELECT ${TASK_COLUMNS} FROM task WHERE id = ?`).bind(id).first<TaskRow>();
+  return row && toTask(row);
 }
 
-export type TaskChange = { fields: Partial<TaskFields>; status?: TaskStatus };
+/** tags を渡すと、本人が付けたタグをその集合に置き換える。 */
+export type TaskChange = { fields: Partial<TaskFields>; tags?: string[]; status?: TaskStatus };
 
 /**
  * 本人による編集と状態の変更を1つの batch で書く。
@@ -117,12 +145,13 @@ export async function updateTask(
   const at = now.toISOString();
   const statements: D1PreparedStatement[] = [];
   const columns = Object.keys(change.fields) as (keyof TaskFields)[];
-  if (columns.length > 0) {
+  if (columns.length > 0 || change.tags) {
     statements.push(
       db
-        .prepare(`UPDATE task SET ${columns.map((c) => `${c} = ?`).join(", ")}, last_touched_at = ?, updated_at = ? WHERE id = ?`)
+        .prepare(`UPDATE task SET ${columns.map((c) => `${c} = ?, `).join("")}last_touched_at = ?, updated_at = ? WHERE id = ?`)
         .bind(...columns.map((c) => change.fields[c] ?? null), at, at, task.id),
       eventStatement(db, { kind: "edited", task_id: task.id, at }),
+      ...(change.tags ? retagStatements(db, "task", task.id, change.tags, now) : []),
     );
   }
   if (change.status !== undefined) {

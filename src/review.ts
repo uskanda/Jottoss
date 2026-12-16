@@ -1,7 +1,7 @@
 import { pickForReview, REPRESENT_AFTER_DAYS, REVIEW_ACTIONS, type ReviewAction } from "./domain/review";
 import type { Task } from "./domain/task";
 import { daysAgoBoundary, isoWeek, isoWeekStart } from "./domain/time";
-import { eventStatement, updateTask } from "./tasks";
+import { eventStatement, TASK_COLUMNS, toTask, updateTask, type TaskRow } from "./tasks";
 
 export type ReviewItem = Task & { reviewed: boolean };
 export type WeeklyReview = { week: string; tasks: ReviewItem[]; dropped_this_week: number };
@@ -63,7 +63,7 @@ async function present(db: D1Database, week: string, now: Date, random: () => nu
 async function presentedIn(db: D1Database, week: string): Promise<ReviewItem[]> {
   const { results } = await db
     .prepare(
-      `SELECT task.*, EXISTS (
+      `SELECT ${TASK_COLUMNS}, EXISTS (
          SELECT 1 FROM task_event s
          WHERE s.task_id = task.id AND s.kind = 'status_changed' AND s.actor = 'user' AND s.at >= p.at
        ) AS reviewed
@@ -72,6 +72,6 @@ async function presentedIn(db: D1Database, week: string): Promise<ReviewItem[]> 
        ORDER BY p.rowid`,
     )
     .bind(week)
-    .all<Task & { reviewed: number }>();
-  return results.map((row) => ({ ...row, reviewed: row.reviewed === 1 }));
+    .all<TaskRow & { reviewed: number }>();
+  return results.map((row) => ({ ...toTask(row), reviewed: row.reviewed === 1 }));
 }

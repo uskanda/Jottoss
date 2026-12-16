@@ -11,12 +11,14 @@ export type Task = {
   status: TaskStatus;
   hard_due: string | null; // YYYY-MM-DD (Asia/Tokyo)
   soft_target: string | null; // YYYY-MM-DD (Asia/Tokyo)
+  project_id: string | null; // 0〜1個のプロジェクトに属する
+  tags: string[]; // 本人が確定したタグの名前。名前の順
   last_touched_at: string; // ISO 8601 UTC。本人の操作でだけ進む
   created_at: string;
   updated_at: string;
 };
 
-export type TaskFields = Pick<Task, "title" | "memo" | "hard_due" | "soft_target">;
+export type TaskFields = Pick<Task, "title" | "memo" | "hard_due" | "soft_target" | "project_id">;
 
 export function isTaskStatus(value: unknown): value is TaskStatus {
   return TASK_STATUSES.includes(value as TaskStatus);
