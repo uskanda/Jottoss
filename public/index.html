@@ -35,6 +35,8 @@
           <input id="capture-input" name="title" type="text" enterkeyhint="done" placeholder="思いついたことを1行で" maxlength="500" required />
           <button type="submit" class="primary">入れる</button>
         </form>
+        <div id="filters" class="filters" role="group" aria-label="プロジェクトで絞り込む" hidden></div>
+        <ul id="outbox-list" class="tasks" aria-label="送信待ち"></ul>
         <p id="home-status" class="quiet">読み込み中…</p>
         <ul id="active-list" class="tasks"></ul>
       </section>
@@ -66,11 +68,56 @@
         <ul id="review-list" class="cards"></ul>
         <p class="quiet note">選ばなかったものはそのまま残り、4週間後にまた候補になります。</p>
       </section>
+
+      <section id="view-projects" class="view" aria-labelledby="projects-title" hidden>
+        <h1 id="projects-title">プロジェクト</h1>
+        <form id="project-form" class="capture" autocomplete="off">
+          <label for="project-input" class="visually-hidden">新しいプロジェクトの名前</label>
+          <input id="project-input" type="text" enterkeyhint="done" placeholder="新しいプロジェクトの名前" maxlength="100" required />
+          <button type="submit" class="primary">作る</button>
+        </form>
+        <p id="projects-status" class="quiet">読み込み中…</p>
+        <ul id="projects-list" class="tasks"></ul>
+        <label class="toggle"><input type="checkbox" id="projects-all" /> アーカイブしたものも見る</label>
+      </section>
     </main>
+
+    <dialog id="editor" aria-labelledby="editor-heading">
+      <form id="editor-form" method="dialog" autocomplete="off">
+        <h2 id="editor-heading">タスクを直す</h2>
+        <label for="edit-title">タイトル</label>
+        <input id="edit-title" type="text" maxlength="500" required />
+        <label for="edit-memo">メモ</label>
+        <textarea id="edit-memo" rows="3"></textarea>
+        <div class="pair">
+          <div>
+            <label for="edit-hard">ハード期限</label>
+            <input id="edit-hard" type="date" aria-describedby="edit-hard-help" />
+          </div>
+          <div>
+            <label for="edit-soft">目安</label>
+            <input id="edit-soft" type="date" />
+          </div>
+        </div>
+        <p id="edit-hard-help" class="quiet">ハード期限は本当の締切です。付けたタスクは寝かせに移りません。</p>
+        <label for="edit-project">プロジェクト</label>
+        <select id="edit-project"></select>
+        <label for="edit-tags">タグ</label>
+        <input id="edit-tags" type="text" placeholder="スペースで区切る" aria-describedby="edit-tags-help" />
+        <div id="edit-tag-choices" class="filters" role="group" aria-label="使っているタグ"></div>
+        <p id="edit-tags-help" class="quiet">使っているタグは、押すと付け外しできます。</p>
+        <p id="editor-error" class="field-error" role="alert" hidden></p>
+        <div class="actions">
+          <button type="button" id="editor-cancel">やめる</button>
+          <button type="submit" id="editor-save" class="primary">保存する</button>
+        </div>
+      </form>
+    </dialog>
 
     <nav class="tabs" aria-label="画面">
       <a href="#/" data-tab="home">今やる</a>
       <a href="#/search" data-tab="search">探す</a>
+      <a href="#/projects" data-tab="projects">プロジェクト</a>
       <a href="#/review" data-tab="review">レビュー</a>
     </nav>
 

@@ -1,6 +1,6 @@
 // 最小の Service Worker。画面のファイルはネットワークを優先し、つながらないときだけ前回の分を出す。
-// API は扱わない。オフラインでの投入はフェーズ2で考える。
-const CACHE = "jottoss-shell-v1";
+// API は扱わない。オフラインで入れたタスクは、画面の側（app.js の送信待ち）が端末に置いて後で送る。
+const CACHE = "jottoss-shell-v2";
 const SHELL = ["/", "/style.css", "/app.js", "/manifest.webmanifest", "/icon.svg"];
 
 self.addEventListener("install", (event) => {

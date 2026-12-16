@@ -121,7 +121,10 @@ a {
 }
 
 input[type="text"],
-input[type="search"] {
+input[type="search"],
+input[type="date"],
+textarea,
+select {
   flex: 1;
   min-width: 0;
   min-height: 48px;
@@ -191,7 +194,7 @@ button.link {
   overflow-wrap: anywhere;
 }
 
-.task .meta {
+.meta {
   display: block;
   color: var(--muted);
   font-size: 0.8125rem;
@@ -324,6 +327,8 @@ button.link {
   place-items: center;
   border-radius: var(--radius);
   color: var(--muted);
+  font-size: 0.8125rem;
+  white-space: nowrap;
   text-decoration: none;
 }
 
@@ -351,8 +356,115 @@ button.link {
 }
 
 .toast .link {
+  flex: none;
   color: var(--bg);
   white-space: nowrap;
+}
+
+textarea {
+  padding: 10px 14px;
+  resize: vertical;
+}
+
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0;
+}
+
+.filters button {
+  border-radius: 999px;
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+
+.filters button[aria-pressed="true"] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.task .open {
+  flex: 1;
+  min-width: 0;
+  min-height: var(--tap);
+  padding: 4px 0;
+  border: none;
+  background: none;
+  text-align: left;
+  line-height: inherit;
+  overflow-wrap: anywhere;
+}
+
+.toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--tap);
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.toggle input {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--accent);
+}
+
+dialog {
+  width: min(32rem, calc(100% - 2 * var(--space)));
+  max-height: calc(100dvh - 2 * var(--space));
+  padding: var(--space);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--ink);
+}
+
+dialog::backdrop {
+  background: rgb(0 0 0 / 0.4);
+}
+
+dialog h2 {
+  font-size: 1.125rem;
+  margin: 0 0 8px;
+}
+
+dialog label {
+  display: block;
+  margin-top: 12px;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+dialog input,
+dialog textarea,
+dialog select {
+  width: 100%;
+}
+
+.pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.pair input {
+  padding: 0 8px;
+}
+
+.field-error {
+  color: var(--danger);
+  margin: 8px 0 0;
+}
+
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: var(--space);
 }
 
 @media (prefers-reduced-motion: reduce) {

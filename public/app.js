@@ -1,4 +1,4 @@
-// Jottoss の PWA。画面は4つ（今やる・寝かせ・探す・レビュー）で、URL の # で切り替える。
+// Jottoss の PWA。画面は5つ（今やる・寝かせ・探す・プロジェクト・レビュー）で、URL の # で切り替える。
 
 const STATUS_LABEL = { active: "今やる", dormant: "寝かせ", someday: "いつか", done: "完了", dropped: "捨てた" };
 const REVIEW_CHOICES = [
@@ -10,9 +10,10 @@ const REVIEW_CHOICES = [
 const $ = (id) => document.getElementById(id);
 
 class UiError extends Error {
-  constructor(message, { reload = false } = {}) {
+  constructor(message, { reload = false, offline = false } = {}) {
     super(message);
     this.reload = reload;
+    this.offline = offline;
   }
 }
 
@@ -27,7 +28,7 @@ async function api(method, path, body) {
       redirect: "manual",
     });
   } catch {
-    throw new UiError("通信できませんでした。電波の良いところで、もう一度試してください。");
+    throw new UiError("通信できませんでした。電波の良いところで、もう一度試してください。", { offline: true });
   }
   if (!(res.headers.get("content-type") || "").includes("application/json")) {
     throw new UiError("ログインが切れたようです。再読み込みしてください。", { reload: true });
@@ -78,11 +79,36 @@ function toast(text, action) {
   toastTimer = setTimeout(() => ($("toast").hidden = true), 5000);
 }
 
+// プロジェクトは、アーカイブしたものも含めて覚えておく。タスクの行に名前を出すためである。
+let projects = [];
+
+async function loadProjects() {
+  projects = (await api("GET", "/api/projects?status=all")).projects;
+}
+
+const activeProjects = () => projects.filter((p) => p.status === "active");
+const tagText = (tags) => tags.map((t) => `#${t}`).join(" ");
+
 function meta(task) {
   const parts = [];
+  const project = projects.find((p) => p.id === task.project_id);
+  if (project) parts.push(project.name);
+  if (task.tags.length) parts.push(tagText(task.tags));
   if (task.hard_due) parts.push(`期限 ${task.hard_due}`);
   if (task.soft_target) parts.push(`目安 ${task.soft_target}`);
   return parts.length ? h("span", { class: "meta" }, parts.join("・")) : null;
+}
+
+// タスクの行のタイトル。押すと直す画面を開く。
+function titleButton(task, onSaved, badge = null) {
+  return h(
+    "button",
+    { type: "button", class: "open", onclick: () => openEditor(task, onSaved).catch(showError) },
+    badge,
+    task.title,
+    h("span", { class: "visually-hidden" }, " を直す"),
+    meta(task),
+  );
 }
 
 function setDormantCount(n) {
@@ -117,7 +143,7 @@ function activeItem(task) {
       showError(error);
     }
   });
-  item.append(check, h("span", { class: "title" }, task.title, meta(task)));
+  item.append(check, titleButton(task, loadHome));
   return item;
 }
 
@@ -130,18 +156,105 @@ async function restore(task) {
   }
 }
 
+// 絞り込み。null はすべて、"none" は未分類、ほかはプロジェクトの id。
+let homeProject = null;
+
+function renderFilters() {
+  const choices = [{ id: null, name: "すべて" }, ...activeProjects(), { id: "none", name: "未分類" }];
+  const buttons = choices.map((choice) =>
+    h(
+      "button",
+      {
+        type: "button",
+        "aria-pressed": String(choice.id === homeProject),
+        onclick: () => {
+          homeProject = choice.id;
+          loadHome().catch(showError);
+        },
+      },
+      choice.name,
+    ),
+  );
+  $("filters").replaceChildren(...buttons);
+  $("filters").hidden = activeProjects().length === 0;
+}
+
 function renderHomeStatus() {
-  const empty = $("active-list").children.length === 0;
-  $("home-status").textContent = empty ? "今やるものはありません。思いついたら1行で入れてください。" : "";
+  const empty = $("active-list").children.length === 0 && $("outbox-list").children.length === 0;
+  const text = homeProject ? "ここに今やるものはありません。" : "今やるものはありません。思いついたら1行で入れてください。";
+  $("home-status").textContent = empty ? text : "";
   $("home-status").hidden = !empty;
 }
 
 async function loadHome() {
-  const data = await api("GET", "/api/tasks");
+  renderOutbox();
+  const query = homeProject ? `?status=active&project=${encodeURIComponent(homeProject)}` : "";
+  const [data] = await Promise.all([api("GET", `/api/tasks${query}`), loadProjects()]);
+  renderFilters();
   $("active-list").replaceChildren(...data.tasks.map(activeItem));
   setDormantCount(data.dormant_count);
   renderHomeStatus();
 }
+
+// ULID。サーバーの src/domain/id.ts と同じ形で作る。
+function newId() {
+  const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+  let time = "";
+  for (let t = Date.now(), i = 0; i < 10; i++, t = Math.floor(t / 32)) time = CROCKFORD[t % 32] + time;
+  let rand = "";
+  for (const byte of crypto.getRandomValues(new Uint8Array(16))) rand += CROCKFORD[byte % 32];
+  return time + rand;
+}
+
+// 送信待ち。通信できないときに入れたタスクを端末に置き、つながったら送る。
+const OUTBOX_KEY = "jottoss-outbox";
+
+function readOutbox() {
+  try {
+    return JSON.parse(localStorage.getItem(OUTBOX_KEY)) ?? [];
+  } catch {
+    return [];
+  }
+}
+
+function writeOutbox(items) {
+  localStorage.setItem(OUTBOX_KEY, JSON.stringify(items));
+}
+
+function renderOutbox() {
+  const items = readOutbox().map((entry) =>
+    h("li", { class: "task is-pending" }, h("span", { class: "check" }), h("span", { class: "title" }, h("span", { class: "badge" }, "送信待ち"), entry.title)),
+  );
+  $("outbox-list").replaceChildren(...items);
+}
+
+let flushing = false;
+async function flushOutbox() {
+  if (flushing) return;
+  flushing = true;
+  let sent = 0;
+  try {
+    for (let items = readOutbox(); items.length > 0; items = readOutbox()) {
+      try {
+        await api("POST", "/api/tasks", items[0]);
+        sent++;
+      } catch (error) {
+        if (error instanceof UiError && (error.offline || error.reload)) break; // まだ送れない。次の機会に送る
+        showError(error); // 送っても受け付けられないものは、待たせ続けない
+      }
+      writeOutbox(readOutbox().slice(1));
+    }
+  } finally {
+    flushing = false;
+  }
+  if (sent > 0) {
+    toast(`送信待ちの${sent}件を入れました`);
+    if (currentView().tab === "home") await loadHome();
+  }
+  renderOutbox();
+}
+
+window.addEventListener("online", () => flushOutbox().catch(showError));
 
 $("capture").addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -149,17 +262,119 @@ $("capture").addEventListener("submit", async (event) => {
   const title = input.value.trim();
   if (!title) return;
   input.value = "";
+  // プロジェクトで絞り込んでいるときは、そのプロジェクトに入れる。
+  // id は端末で決める。応答を受け取れずに送り直しても、サーバーは同じ1件として扱う。
+  const body = { id: newId(), title, project_id: homeProject && homeProject !== "none" ? homeProject : null };
   const pending = h("li", { class: "task is-pending" }, h("span", { class: "check" }), h("span", { class: "title" }, title));
   $("active-list").prepend(pending);
   renderHomeStatus();
   try {
-    const { task } = await api("POST", "/api/tasks", { title });
+    const { task } = await api("POST", "/api/tasks", body);
     pending.replaceWith(activeItem(task));
   } catch (error) {
     pending.remove();
-    if (!input.value) input.value = title; // 入れた文字を失わない
+    if (error instanceof UiError && error.offline) {
+      writeOutbox([...readOutbox(), body]);
+      renderOutbox();
+      toast("通信できないので端末に置きました。つながったら送ります");
+    } else {
+      if (!input.value) input.value = title; // 入れた文字を失わない
+      showError(error);
+    }
     renderHomeStatus();
-    showError(error);
+  }
+});
+
+// --- 直す ---
+
+let editing = null;
+const splitTags = (text) => [...new Set(text.split(/[\s,、]+/).filter(Boolean))];
+
+function syncTagChoices() {
+  const chosen = new Set(splitTags($("edit-tags").value));
+  for (const button of $("edit-tag-choices").children) {
+    button.setAttribute("aria-pressed", String(chosen.has(button.dataset.tag)));
+  }
+}
+
+async function openEditor(task, onSaved) {
+  editing = { task, onSaved };
+  $("edit-title").value = task.title;
+  $("edit-memo").value = task.memo ?? "";
+  $("edit-hard").value = task.hard_due ?? "";
+  $("edit-soft").value = task.soft_target ?? "";
+  $("edit-tags").value = task.tags.join(" ");
+  // アーカイブしたプロジェクトは、今そのタスクが入っているときだけ選択肢に残す。
+  const options = projects.filter((p) => p.status === "active" || p.id === task.project_id);
+  $("edit-project").replaceChildren(
+    h("option", { value: "" }, "未分類"),
+    ...options.map((p) => h("option", { value: p.id }, p.status === "active" ? p.name : `${p.name}（アーカイブ）`)),
+  );
+  $("edit-project").value = task.project_id ?? "";
+  $("edit-tag-choices").replaceChildren();
+  $("editor-error").hidden = true;
+  $("editor-save").disabled = false;
+  $("editor").showModal();
+  // 使っているタグは後から出す。読めなくても、手で打てば付けられる。
+  const { tags } = await api("GET", "/api/tags").catch(() => ({ tags: [] }));
+  if (editing?.task !== task) return;
+  $("edit-tag-choices").replaceChildren(
+    ...tags.map((tag) =>
+      h(
+        "button",
+        {
+          type: "button",
+          "data-tag": tag.name,
+          onclick: () => {
+            const now = splitTags($("edit-tags").value);
+            const next = now.includes(tag.name) ? now.filter((t) => t !== tag.name) : [...now, tag.name];
+            $("edit-tags").value = next.join(" ");
+            syncTagChoices();
+          },
+        },
+        `#${tag.name}`,
+      ),
+    ),
+  );
+  $("edit-tag-choices").hidden = tags.length === 0;
+  $("edit-tags-help").hidden = tags.length === 0;
+  syncTagChoices();
+}
+
+$("edit-tags").addEventListener("input", syncTagChoices);
+$("editor-cancel").addEventListener("click", () => $("editor").close());
+$("editor").addEventListener("close", () => (editing = null));
+
+$("editor-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!editing) return;
+  const { task, onSaved } = editing;
+  const next = {
+    title: $("edit-title").value.trim(),
+    memo: $("edit-memo").value.trim() || null,
+    hard_due: $("edit-hard").value || null,
+    soft_target: $("edit-soft").value || null,
+    project_id: $("edit-project").value || null,
+  };
+  const change = Object.fromEntries(Object.entries(next).filter(([key, value]) => value !== task[key]));
+  const tags = splitTags($("edit-tags").value);
+  if (tags.join("\n") !== task.tags.join("\n")) change.tags = tags;
+  if (Object.keys(change).length === 0) {
+    $("editor").close();
+    return;
+  }
+  $("editor-save").disabled = true;
+  try {
+    await api("PATCH", `/api/tasks/${task.id}`, change);
+    $("editor").close();
+    toast("直しました");
+    await onSaved();
+  } catch (error) {
+    // 入れた内容は残し、画面の中で理由を伝える。
+    $("editor-error").textContent = error instanceof UiError ? error.message : "保存できませんでした。もう一度試してください。";
+    $("editor-error").hidden = false;
+    $("editor-save").disabled = false;
+    if (!(error instanceof UiError)) console.error(error);
   }
 });
 
@@ -183,10 +398,10 @@ function restoreButton(item, task, onDone) {
 
 async function loadDormant() {
   $("dormant-status").textContent = "読み込み中…";
-  const data = await api("GET", "/api/tasks?status=dormant");
+  const [data] = await Promise.all([api("GET", "/api/tasks?status=dormant"), loadProjects()]);
   setDormantCount(data.dormant_count);
   const items = data.tasks.map((task) => {
-    const item = h("li", { class: "task" }, h("span", { class: "title" }, task.title, meta(task)));
+    const item = h("li", { class: "task" }, titleButton(task, loadDormant));
     item.append(restoreButton(item, task, () => setDormantCount(Math.max(0, Number($("dormant-count").textContent) - 1))));
     return item;
   });
@@ -207,11 +422,11 @@ async function runSearch() {
     $("search-status").textContent = "寝かせや完了も含めて、タイトルで探します。";
     return;
   }
-  const data = await api("GET", `/api/tasks?q=${encodeURIComponent(q)}`);
+  const [data] = await Promise.all([api("GET", `/api/tasks?q=${encodeURIComponent(q)}`), loadProjects()]);
   if (seq !== searchSeq) return; // 後から打った語の結果を優先する
   const items = data.tasks.map((task) => {
     const label = h("span", { class: "badge" }, STATUS_LABEL[task.status] ?? task.status);
-    const item = h("li", { class: "task" }, h("span", { class: "title" }, label, task.title, meta(task)));
+    const item = h("li", { class: "task" }, titleButton(task, runSearch, label));
     if (task.status !== "active") item.append(restoreButton(item, task));
     return item;
   });
@@ -228,11 +443,83 @@ $("search-input").addEventListener("input", () => {
   searchTimer = setTimeout(() => runSearch().catch(showError), 250);
 });
 
+// --- プロジェクト ---
+
+function projectItem(project) {
+  const archived = project.status === "archived";
+  const details = [`今やる ${project.active_count}件`];
+  if (project.tags.length) details.push(tagText(project.tags));
+  // 名前を押すと、今やるの画面をそのプロジェクトで絞り込む。
+  const open = h(
+    "button",
+    {
+      type: "button",
+      class: "open",
+      onclick: () => {
+        homeProject = project.id;
+        location.hash = "#/";
+      },
+    },
+    archived ? h("span", { class: "badge" }, "アーカイブ") : null,
+    project.name,
+    h("span", { class: "visually-hidden" }, " のタスクを見る"),
+    h("span", { class: "meta" }, details.join("・")),
+  );
+  const toggle = h("button", { type: "button" }, archived ? "戻す" : "アーカイブ");
+  toggle.addEventListener("click", async () => {
+    toggle.disabled = true;
+    try {
+      await api("PATCH", `/api/projects/${project.id}`, { status: archived ? "active" : "archived" });
+      if (!archived) {
+        if (homeProject === project.id) homeProject = null;
+        toast(`「${project.name}」をアーカイブしました。タスクは残ります`, {
+          label: "元に戻す",
+          run: () =>
+            api("PATCH", `/api/projects/${project.id}`, { status: "active" })
+              .then(loadProjectsView)
+              .catch(showError),
+        });
+      }
+      await loadProjectsView();
+    } catch (error) {
+      toggle.disabled = false;
+      showError(error);
+    }
+  });
+  return h("li", { class: "task" }, open, toggle);
+}
+
+async function loadProjectsView() {
+  await loadProjects();
+  const shown = $("projects-all").checked ? projects : activeProjects();
+  $("projects-list").replaceChildren(...shown.map(projectItem));
+  $("projects-status").textContent = shown.length
+    ? "名前を押すと、そのプロジェクトの今やるものを見られます。"
+    : "プロジェクトはまだありません。まとまりのある用事ができたら作ってください。";
+}
+
+$("projects-all").addEventListener("change", () => loadProjectsView().catch(showError));
+
+$("project-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const input = $("project-input");
+  const name = input.value.trim();
+  if (!name) return;
+  input.value = "";
+  try {
+    await api("POST", "/api/projects", { name });
+    await loadProjectsView();
+  } catch (error) {
+    if (!input.value) input.value = name; // 入れた文字を失わない
+    showError(error);
+  }
+});
+
 // --- レビュー ---
 
 function reviewCard(task) {
   const badge = h("span", { class: "badge" }, STATUS_LABEL[task.status]);
-  const card = h("li", { class: "card" }, h("p", { class: "title" }, badge, task.title));
+  const card = h("li", { class: "card" }, h("p", { class: "title" }, badge, task.title, meta(task)));
   if (task.reviewed) {
     card.classList.add("is-done");
     card.append(h("p", { class: "quiet" }, `仕分け済み（今は${STATUS_LABEL[task.status]}）`));
@@ -270,7 +557,7 @@ function reviewCard(task) {
 
 async function loadReview() {
   $("review-status").textContent = "読み込み中…";
-  const data = await api("GET", "/api/review");
+  const [data] = await Promise.all([api("GET", "/api/review"), loadProjects()]);
   $("review-week").textContent = data.week;
   $("dropped-count").textContent = String(data.dropped_this_week);
   $("review-list").replaceChildren(...data.tasks.map(reviewCard));
@@ -285,11 +572,14 @@ const VIEWS = {
   "#/": { id: "view-home", tab: "home", load: loadHome },
   "#/dormant": { id: "view-dormant", tab: null, load: loadDormant },
   "#/search": { id: "view-search", tab: "search", load: async () => $("search-input").focus() },
+  "#/projects": { id: "view-projects", tab: "projects", load: loadProjectsView },
   "#/review": { id: "view-review", tab: "review", load: loadReview },
 };
 
+const currentView = () => VIEWS[location.hash] ?? VIEWS["#/"];
+
 function route() {
-  const view = VIEWS[location.hash] ?? VIEWS["#/"];
+  const view = currentView();
   for (const { id } of Object.values(VIEWS)) $(id).hidden = id !== view.id;
   for (const tab of document.querySelectorAll(".tabs a")) {
     if (tab.dataset.tab === view.tab) tab.setAttribute("aria-current", "page");
@@ -297,13 +587,14 @@ function route() {
   }
   view.load().catch(showError);
   // 今やると寝かせの画面は自分で件数を読む。ほかの画面では隅の件数だけを読み直す。
-  if (view.tab === "search" || view.tab === "review") {
+  if (view.tab !== "home" && view.tab !== null) {
     api("GET", "/api/tasks").then((d) => setDormantCount(d.dormant_count), () => {});
   }
 }
 
 window.addEventListener("hashchange", route);
 route();
+flushOutbox().catch(showError);
 
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("/sw.js").catch(() => {});
