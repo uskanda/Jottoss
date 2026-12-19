@@ -28,12 +28,21 @@ it("投入すると、LLM が提案したタグが承認待ちで付く", async 
 
 it("提案を待たずに投入の応答を返す", async () => {
   let answer: (tags: string[]) => void = () => {};
-  const jt = jottoss("2026-12-15T01:00:00Z", { suggester: () => new Promise((resolve) => (answer = resolve)) });
+  let asked: () => void = () => {};
+  const askedOnce = new Promise<void>((resolve) => (asked = resolve));
+  const jt = jottoss("2026-12-15T01:00:00Z", {
+    suggester: () =>
+      new Promise((resolve) => {
+        answer = resolve;
+        asked();
+      }),
+  });
 
   const created = await jt.add("税金の書類を出す");
 
   expect(created.status).toBe(201);
   expect(created.body.task.suggested_tags).toEqual([]);
+  await askedOnce;
   answer(["お金"]);
   await jt.settle();
   expect((await task(jt, created.body.task.id)).suggested_tags).toEqual(["お金"]);
@@ -76,4 +85,16 @@ it("提案の生成は、寝かせを先に延ばさない", async () => {
   await jt.settle();
 
   expect((await task(jt, id)).last_touched_at).toBe("2026-12-15T01:00:00.000Z");
+});
+
+it("投入した後で、そのタスクを1件だけ読み直して提案を受け取れる", async () => {
+  const jt = jottoss("2026-12-15T01:00:00Z", { suggester: async () => ["お金"] });
+  const id = (await jt.add("税金の書類を出す")).body.task.id;
+  await jt.settle();
+
+  const one = await jt.call("GET", `/api/tasks/${id}`);
+
+  expect(one.status).toBe(200);
+  expect(one.body.task.suggested_tags).toEqual(["お金"]);
+  expect((await jt.call("GET", "/api/tasks/01KCG5Z3X0ABCDEFGHJKMNPQRS")).status).toBe(404);
 });
