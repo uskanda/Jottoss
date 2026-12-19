@@ -111,6 +111,31 @@ function titleButton(task, onSaved, badge = null) {
   );
 }
 
+// 承認待ちのタグの提案。薄いチップで出し、押すと付く。無視しても害はない。
+function suggestionChips(task, onChange) {
+  if (!task.suggested_tags?.length) return null;
+  const row = h("div", { class: "suggestions", role: "group", "aria-label": `「${task.title}」へのタグの提案` });
+  const resolve = async (tag, action, buttons) => {
+    for (const b of buttons) b.disabled = true;
+    try {
+      await api("POST", `/api/tasks/${task.id}/suggestions/${action}`, { tag });
+      toast(action === "accept" ? `#${tag} を付けました` : `#${tag} の提案を消しました`);
+      await onChange();
+    } catch (error) {
+      for (const b of buttons) b.disabled = false;
+      showError(error);
+    }
+  };
+  for (const tag of task.suggested_tags) {
+    const accept = h("button", { type: "button", class: "chip", "aria-label": `#${tag} を付ける` }, `+ #${tag}`);
+    const dismiss = h("button", { type: "button", class: "chip-x", "aria-label": `#${tag} の提案を消す` }, "×");
+    accept.addEventListener("click", () => resolve(tag, "accept", [accept, dismiss]));
+    dismiss.addEventListener("click", () => resolve(tag, "dismiss", [accept, dismiss]));
+    row.append(h("span", { class: "suggestion" }, accept, dismiss));
+  }
+  return row;
+}
+
 function setDormantCount(n) {
   $("dormant-count").textContent = String(n);
 }
@@ -144,6 +169,8 @@ function activeItem(task) {
     }
   });
   item.append(check, titleButton(task, loadHome));
+  const chips = suggestionChips(task, loadHome);
+  if (chips) item.append(chips);
   return item;
 }
 
@@ -428,6 +455,8 @@ async function runSearch() {
     const label = h("span", { class: "badge" }, STATUS_LABEL[task.status] ?? task.status);
     const item = h("li", { class: "task" }, titleButton(task, runSearch, label));
     if (task.status !== "active") item.append(restoreButton(item, task));
+    const chips = suggestionChips(task, runSearch);
+    if (chips) item.append(chips);
     return item;
   });
   $("search-list").replaceChildren(...items);

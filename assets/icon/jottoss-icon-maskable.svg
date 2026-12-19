@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">
+  <rect width="120" height="120" fill="#F2583E"/>
+  <g transform="translate(12 12) scale(0.8)" fill="none" stroke-width="9" stroke-linecap="round" stroke-linejoin="round">
+    <path stroke="#FFD84D" d="M88 65A32 32 0 1 1 50.5 30.5"/>
+    <polyline stroke="#fff" points="38,58 54,74 96,26"/>
+    <polyline stroke="#fff" points="74,26 96,26 96,48"/>
+  </g>
+</svg>
