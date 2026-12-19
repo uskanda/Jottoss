@@ -8,7 +8,7 @@ import {
   type TaskFields,
   type TaskStatus,
 } from "./domain/task";
-import { retagStatements, tagsColumn } from "./tags";
+import { acceptStatement, dismissStatements, retagStatements, suggestStatements, tagsColumn } from "./tags";
 
 export type TaskEvent = { task_id: string; at: string } & (
   | { kind: "created" }
@@ -58,13 +58,14 @@ export function moveStatements(db: D1Database, move: Move, now: Date): [D1Prepar
   ];
 }
 
-/** タスクを読む SELECT。tags は確定したタグの名前の JSON 配列で、toTask で配列に直す。 */
-export const TASK_COLUMNS = `task.*, ${tagsColumn("task")} AS tags`;
+/** タスクを読む SELECT。tags と suggested_tags はタグの名前の JSON 配列で、toTask で配列に直す。 */
+export const TASK_COLUMNS = `task.*, ${tagsColumn("task")} AS tags, ${tagsColumn("task", "suggested")} AS suggested_tags`;
 
-export type TaskRow = Omit<Task, "tags"> & { tags: string };
+type TagLists = "tags" | "suggested_tags";
+export type TaskRow = Omit<Task, TagLists> & Record<TagLists, string>;
 
-export function toTask<R extends TaskRow>(row: R): Omit<R, "tags"> & { tags: string[] } {
-  return { ...row, tags: JSON.parse(row.tags) as string[] };
+export function toTask<R extends TaskRow>(row: R): Omit<R, TagLists> & Record<TagLists, string[]> {
+  return { ...row, tags: JSON.parse(row.tags) as string[], suggested_tags: JSON.parse(row.suggested_tags) as string[] };
 }
 
 /** id は端末が決めたものを使える。送り直しで同じタスクを2件作らないためである。 */
@@ -84,9 +85,15 @@ export async function createTask(db: D1Database, fields: TaskFields, tags: strin
 
 /**
  * status が null なら全状態を対象にする。q はタイトルの部分一致で、英字の大小は区別しない。
- * project は id か、未分類を指す "none"。tag はタグの名前。
+ * project は id か、未分類を指す "none"。tag はタグの名前。suggested は承認待ちの提案があるタスクだけにする。
  */
-export type ListFilter = { status: TaskStatus | null; q: string | null; project: string | null; tag: string | null };
+export type ListFilter = {
+  status: TaskStatus | null;
+  q: string | null;
+  project: string | null;
+  tag: string | null;
+  suggested: boolean;
+};
 
 export async function listTasks(db: D1Database, filter: ListFilter): Promise<Task[]> {
   const where = ["1 = 1"];
@@ -110,6 +117,9 @@ export async function listTasks(db: D1Database, filter: ListFilter): Promise<Tas
       "EXISTS (SELECT 1 FROM task_tag l JOIN tag ON tag.id = l.tag_id WHERE l.task_id = task.id AND l.state = 'confirmed' AND tag.name = ?)",
     );
     params.push(filter.tag);
+  }
+  if (filter.suggested) {
+    where.push("EXISTS (SELECT 1 FROM task_tag l WHERE l.task_id = task.id AND l.state = 'suggested')");
   }
   const { results } = await db
     .prepare(`SELECT ${TASK_COLUMNS} FROM task WHERE ${where.join(" AND ")} ORDER BY created_at DESC, id DESC`)
@@ -161,5 +171,36 @@ export async function updateTask(
   }
   const results = await db.batch(statements);
   if (change.status !== undefined && results.at(-1)?.meta.changes === 0) return null;
+  return getTask(db, task.id);
+}
+
+/** 承認待ちの提案を置き換える。本人の操作ではないので、イベントも last_touched_at も書かない。 */
+export async function suggestTags(db: D1Database, task: Task, names: string[], now: Date): Promise<Task> {
+  await db.batch(suggestStatements(db, task.id, names, now));
+  return (await getTask(db, task.id))!;
+}
+
+/**
+ * 提案を1つ承認するか断る。その名前の提案が無ければ null を返す。
+ * 承認はタグを付けるのと同じ本人の操作なので、last_touched_at を進めて edited を記録する。断るのは操作に数えない。
+ */
+export async function resolveSuggestion(
+  db: D1Database,
+  task: Task,
+  name: string,
+  action: "accept" | "dismiss",
+  now: Date,
+): Promise<Task | null> {
+  if (!task.suggested_tags.includes(name)) return null;
+  const at = now.toISOString();
+  await db.batch(
+    action === "accept"
+      ? [
+          acceptStatement(db, task.id, name),
+          db.prepare("UPDATE task SET last_touched_at = ?, updated_at = ? WHERE id = ?").bind(at, at, task.id),
+          eventStatement(db, { kind: "edited", task_id: task.id, at }),
+        ]
+      : dismissStatements(db, task.id, name),
+  );
   return getTask(db, task.id);
 }
