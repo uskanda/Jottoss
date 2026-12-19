@@ -2,6 +2,7 @@ import { createExecutionContext, createScheduledController, waitOnExecutionConte
 import { env } from "cloudflare:workers";
 import { createApp, type Deps } from "../src/app";
 import worker from "../src/index";
+import type { Suggester } from "../src/suggest";
 
 type Json = Record<string, any>;
 export type Reply = { status: number; body: Json };
@@ -9,11 +10,21 @@ export type Reply = { status: number; body: Json };
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 // API を外から叩く利用者の視点で、時計と乱数だけを差し替えたアプリを作る。
-export function jottoss(start: string, options: { env?: Partial<Env>; accessKeys?: Deps["accessKeys"] } = {}) {
+export function jottoss(
+  start: string,
+  options: { env?: Partial<Env>; accessKeys?: Deps["accessKeys"]; suggester?: Suggester } = {},
+) {
   let now = new Date(start);
   let random = () => 0.5;
-  const app = createApp({ now: () => now, random: () => random(), accessKeys: options.accessKeys });
+  const app = createApp({
+    now: () => now,
+    random: () => random(),
+    accessKeys: options.accessKeys,
+    suggester: () => options.suggester ?? null,
+  });
   const bindings = { ...env, ...options.env };
+  // 応答の後に動く処理（waitUntil）。settle で終わるのを待つ。
+  const contexts: ExecutionContext[] = [];
 
   async function call(method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<Reply> {
     const init: RequestInit = { method, headers };
@@ -21,7 +32,9 @@ export function jottoss(start: string, options: { env?: Partial<Env>; accessKeys
       init.headers = { ...headers, "content-type": "application/json" };
       init.body = JSON.stringify(body);
     }
-    const res = await app.request(path, init, bindings);
+    const ctx = createExecutionContext();
+    contexts.push(ctx);
+    const res = await app.request(path, init, bindings, ctx);
     const isJson = res.headers.get("content-type")?.includes("application/json");
     return { status: res.status, body: isJson ? await res.json() : { text: await res.text() } };
   }
@@ -32,6 +45,9 @@ export function jottoss(start: string, options: { env?: Partial<Env>; accessKeys
     },
     advanceDays(days: number) {
       now = new Date(now.getTime() + days * DAY_MS);
+    },
+    async settle() {
+      await Promise.all(contexts.splice(0).map((ctx) => waitOnExecutionContext(ctx)));
     },
     setRandom(next: () => number) {
       random = next;

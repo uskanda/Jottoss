@@ -4,12 +4,15 @@ import { isTaskStatus, type TaskFields } from "./domain/task";
 import { isReviewAction } from "./domain/review";
 import { createProject, getProject, isProjectStatus, listProjects, updateProject, type ProjectChange } from "./projects";
 import { listTags } from "./tags";
+import { suggestForNewTask, type Suggester } from "./suggest";
 import { sortTask, weeklyReview } from "./review";
 import {
   countTasks,
   createTask,
   getTask,
   listTasks,
+  resolveSuggestion,
+  suggestTags,
   updateTask,
   type ListFilter,
   type TaskChange,
@@ -20,6 +23,8 @@ export type Deps = {
   random: () => number;
   /** テストで Access の公開鍵を差し替える。省くと Access から取る。 */
   accessKeys?: AccessKeys;
+  /** 投入したタスクにタグを提案するもの。null なら提案しない。 */
+  suggester: (env: Env) => Suggester | null;
 };
 
 export function createApp(deps: Deps) {
@@ -33,7 +38,11 @@ export function createApp(deps: Deps) {
     const sent = parsed.id ? await getTask(c.env.DB, parsed.id) : null;
     if (sent) return c.json({ task: sent });
     if (await missingProject(c.env.DB, parsed.fields.project_id)) return c.json({ error: NO_PROJECT }, 400);
-    const task = await createTask(c.env.DB, parsed.fields, parsed.tags, deps.now(), parsed.id);
+    const now = deps.now();
+    const task = await createTask(c.env.DB, parsed.fields, parsed.tags, now, parsed.id);
+    // 本人がタグを付けて入れたものは、整理が済んでいるので提案しない。
+    const suggester = parsed.tags.length === 0 ? deps.suggester(c.env) : null;
+    if (suggester) c.executionCtx.waitUntil(suggestForNewTask(c.env.DB, suggester, task, now));
     return c.json({ task }, 201);
   });
 
@@ -52,12 +61,33 @@ export function createApp(deps: Deps) {
     const change = parseTaskChange(await readJson(c.req.raw));
     if (typeof change === "string") return c.json({ error: change }, 400);
     const task = await getTask(c.env.DB, c.req.param("id"));
-    if (!task) return c.json({ error: "タスクが見つからない" }, 404);
+    if (!task) return c.json({ error: NO_TASK }, 404);
     if (await missingProject(c.env.DB, change.fields.project_id)) return c.json({ error: NO_PROJECT }, 400);
     const updated = await updateTask(c.env.DB, task, change, "user", deps.now());
     if (!updated) return c.json({ error: `${task.status} から ${change.status} へは変えられない` }, 409);
     return c.json({ task: updated });
   });
+
+  // 提案は外のエージェントや LLM が送る。承認待ちの提案を、渡した集合に置き換える。
+  app.post("/api/tasks/:id/suggestions", async (c) => {
+    const tags = parseTags((await readJson(c.req.raw)).tags);
+    if (!tags) return c.json({ error: TAGS_ERROR }, 400);
+    const task = await getTask(c.env.DB, c.req.param("id"));
+    if (!task) return c.json({ error: NO_TASK }, 404);
+    return c.json({ task: await suggestTags(c.env.DB, task, tags, deps.now()) });
+  });
+
+  for (const action of ["accept", "dismiss"] as const) {
+    app.post(`/api/tasks/:id/suggestions/${action}`, async (c) => {
+      const { tag } = await readJson(c.req.raw);
+      if (typeof tag !== "string") return c.json({ error: "tag は提案の名前で指定する" }, 400);
+      const task = await getTask(c.env.DB, c.req.param("id"));
+      if (!task) return c.json({ error: NO_TASK }, 404);
+      const resolved = await resolveSuggestion(c.env.DB, task, tag.trim(), action, deps.now());
+      if (!resolved) return c.json({ error: `「${tag}」という提案は無い` }, 404);
+      return c.json({ task: resolved });
+    });
+  }
 
   app.post("/api/projects", async (c) => {
     const change = parseProjectChange(await readJson(c.req.raw));
@@ -90,7 +120,7 @@ export function createApp(deps: Deps) {
     const { action } = await readJson(c.req.raw);
     if (!isReviewAction(action)) return c.json({ error: "action は keep / someday / drop のどれかにする" }, 400);
     const task = await getTask(c.env.DB, c.req.param("id"));
-    if (!task) return c.json({ error: "タスクが見つからない" }, 404);
+    if (!task) return c.json({ error: NO_TASK }, 404);
     const sorted = await sortTask(c.env.DB, task, action, deps.now());
     if (!sorted) return c.json({ error: `${task.status} のタスクは仕分けられない` }, 409);
     return c.json(sorted);
@@ -108,6 +138,7 @@ async function readJson(req: Request): Promise<Body> {
   return typeof body === "object" && body !== null && !Array.isArray(body) ? (body as Body) : {};
 }
 
+const NO_TASK = "タスクが見つからない";
 const NO_PROJECT = "project_id のプロジェクトが見つからない";
 
 /** id が指すプロジェクトが無いとき true。null と未指定は「未分類」なので false。 */
@@ -115,10 +146,15 @@ async function missingProject(db: D1Database, id: string | null | undefined): Pr
   return typeof id === "string" && !(await getProject(db, id));
 }
 
-/** 既定は active。q・project・tag のどれかがあれば状態に関係なく探す。status=all は全状態。 */
+/** 既定は active。q・project・tag・suggested のどれかがあれば状態に関係なく探す。status=all は全状態。 */
 function parseListFilter(query: Record<string, string | undefined>): ListFilter | string {
-  const rest = { q: query.q?.trim() || null, project: query.project?.trim() || null, tag: query.tag?.trim() || null };
-  const narrowed = rest.q !== null || rest.project !== null || rest.tag !== null;
+  const rest = {
+    q: query.q?.trim() || null,
+    project: query.project?.trim() || null,
+    tag: query.tag?.trim() || null,
+    suggested: query.suggested === "1",
+  };
+  const narrowed = rest.q !== null || rest.project !== null || rest.tag !== null || rest.suggested;
   const { status } = query;
   if (status === undefined) return { status: narrowed ? null : "active", ...rest };
   if (status === "all") return { status: null, ...rest };

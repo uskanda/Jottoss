@@ -6,6 +6,8 @@ export default defineConfig(async () => {
   return {
     plugins: [
       cloudflareTest({
+        // テストは Cloudflare に繋がずに動かす。AI のバインドは使わず、提案はテストで差し替える。
+        remoteBindings: false,
         wrangler: { configPath: "./wrangler.toml" },
         miniflare: { bindings: { TEST_MIGRATIONS: migrations, AUTH_MODE: "off" } },
       }),
