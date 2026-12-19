@@ -33,9 +33,9 @@ Jottossは、続けることを最優先にした個人用のToDoアプリであ
 | プロジェクトとタグ | 実装した（API・CLI・PWA） |
 | PWA でのタスクの編集（メモ・期限・プロジェクト・タグ） | 実装した |
 | PWA のオフライン投入 | 実装した |
-| タグの提案の受け口（承認待ち・承認・却下） | 実装した（API・CLI・PWA）。提案を作る LLM はまだ |
+| タグの提案（投入後に Workers AI が提案し、本人が承認・却下する） | 実装した（API・CLI・PWA）。本番にはまだ出していない |
 | アプリアイコン（採用案） | PWA に組み込んだ |
-| LLM による提案の生成、Googleカレンダー同期、プッシュ通知 | まだ。所有者の決定が要る |
+| プロジェクトと期限の提案、Googleカレンダー同期、プッシュ通知 | まだ |
 
 決定の一覧は [plans/phase2-projects-tags/decisions.md](plans/phase2-projects-tags/decisions.md) にある。
 
@@ -68,6 +68,8 @@ make dev      # ローカルのD1を用意し、認証を切って wrangler dev 
 | `AUTH_MODE` | `access` で Access の JWT を検証する。`off` はローカル開発とテストのためだけに使う |
 | `ACCESS_TEAM_DOMAIN` | Access のチームドメイン（例: `example.cloudflareaccess.com`） |
 | `ACCESS_AUD` | Access アプリの AUD タグ |
+| `TAG_SUGGESTIONS` | `off` でタグの提案を止める。`make dev` では止めている |
+| `AI_MODEL` | タグの提案に使う Workers AI のモデル |
 
 ### CLI
 
@@ -105,6 +107,14 @@ alias jt="node ~/Apps/jottoss/cli/jt.ts"
 ### 本番に出す
 
 `make deploy` で、verify の後に本番のD1へマイグレーションを当てて Worker を出す。
+
+1. `wrangler whoami` で、本番のあるアカウントにログインしていることを確かめる。
+2. `wrangler d1 migrations list jottoss --remote` で、これから当たるマイグレーションを確かめる。
+3. `wrangler d1 time-travel info jottoss` で今の bookmark を控える。マイグレーションを戻したいときは、これで復元する。
+4. `make deploy` を実行する。
+5. PWA を開き直してタスクを1件入れ、数秒後に提案のチップが出ることを確かめる。`jt ls` も通ることを確かめる。
+
+Workers AI は、Worker と同じアカウントで使える。API キーや Secret の追加は要らない。
 
 ### 本番を一から用意する手順
 
