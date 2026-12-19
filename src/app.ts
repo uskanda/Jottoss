@@ -4,6 +4,7 @@ import { isTaskStatus, type TaskFields } from "./domain/task";
 import { isReviewAction } from "./domain/review";
 import { createProject, getProject, isProjectStatus, listProjects, updateProject, type ProjectChange } from "./projects";
 import { listTags } from "./tags";
+import { suggestForNewTask, type Suggester } from "./suggest";
 import { sortTask, weeklyReview } from "./review";
 import {
   countTasks,
@@ -22,6 +23,8 @@ export type Deps = {
   random: () => number;
   /** テストで Access の公開鍵を差し替える。省くと Access から取る。 */
   accessKeys?: AccessKeys;
+  /** 投入したタスクにタグを提案するもの。null なら提案しない。 */
+  suggester: (env: Env) => Suggester | null;
 };
 
 export function createApp(deps: Deps) {
@@ -35,7 +38,11 @@ export function createApp(deps: Deps) {
     const sent = parsed.id ? await getTask(c.env.DB, parsed.id) : null;
     if (sent) return c.json({ task: sent });
     if (await missingProject(c.env.DB, parsed.fields.project_id)) return c.json({ error: NO_PROJECT }, 400);
-    const task = await createTask(c.env.DB, parsed.fields, parsed.tags, deps.now(), parsed.id);
+    const now = deps.now();
+    const task = await createTask(c.env.DB, parsed.fields, parsed.tags, now, parsed.id);
+    // 本人がタグを付けて入れたものは、整理が済んでいるので提案しない。
+    const suggester = parsed.tags.length === 0 ? deps.suggester(c.env) : null;
+    if (suggester) c.executionCtx.waitUntil(suggestForNewTask(c.env.DB, suggester, task, now));
     return c.json({ task }, 201);
   });
 

@@ -11,7 +11,7 @@ test:
 
 dev:
 	./node_modules/.bin/wrangler d1 migrations apply jottoss --local
-	./node_modules/.bin/wrangler dev --var AUTH_MODE:off --test-scheduled
+	./node_modules/.bin/wrangler dev --local --var AUTH_MODE:off --var TAG_SUGGESTIONS:off --test-scheduled
 
 deploy: verify
 	./node_modules/.bin/wrangler d1 migrations apply jottoss --remote
