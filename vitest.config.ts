@@ -12,6 +12,7 @@ export default defineConfig(async () => {
         miniflare: { bindings: { TEST_MIGRATIONS: migrations, AUTH_MODE: "off" } },
       }),
     ],
-    test: { setupFiles: ["./test/setup.ts"] },
+    // test/ だけを拾う。.claude/worktrees に置かれた別の作業コピーのテストまで走らせないため。
+    test: { include: ["test/**/*.test.ts"], setupFiles: ["./test/setup.ts"] },
   };
 });
