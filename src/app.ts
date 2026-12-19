@@ -1,0 +1,215 @@
+import { Hono } from "hono";
+import { accessAuth, type AccessKeys } from "./auth";
+import { isTaskStatus, type TaskFields } from "./domain/task";
+import { isReviewAction } from "./domain/review";
+import { createProject, getProject, isProjectStatus, listProjects, updateProject, type ProjectChange } from "./projects";
+import { listTags } from "./tags";
+import { sortTask, weeklyReview } from "./review";
+import {
+  countTasks,
+  createTask,
+  getTask,
+  listTasks,
+  updateTask,
+  type ListFilter,
+  type TaskChange,
+} from "./tasks";
+
+export type Deps = {
+  now: () => Date;
+  random: () => number;
+  /** テストで Access の公開鍵を差し替える。省くと Access から取る。 */
+  accessKeys?: AccessKeys;
+};
+
+export function createApp(deps: Deps) {
+  const app = new Hono<{ Bindings: Env }>();
+  app.use("/api/*", accessAuth(deps.accessKeys));
+
+  app.post("/api/tasks", async (c) => {
+    const parsed = parseNewTask(await readJson(c.req.raw));
+    if (typeof parsed === "string") return c.json({ error: parsed }, 400);
+    // 端末が id を決めて送ったものは、送り直しても同じ1件を返す。
+    const sent = parsed.id ? await getTask(c.env.DB, parsed.id) : null;
+    if (sent) return c.json({ task: sent });
+    if (await missingProject(c.env.DB, parsed.fields.project_id)) return c.json({ error: NO_PROJECT }, 400);
+    const task = await createTask(c.env.DB, parsed.fields, parsed.tags, deps.now(), parsed.id);
+    return c.json({ task }, 201);
+  });
+
+  app.get("/api/tasks", async (c) => {
+    const filter = parseListFilter(c.req.query());
+    if (typeof filter === "string") return c.json({ error: filter }, 400);
+    if (filter.project !== "none" && (await missingProject(c.env.DB, filter.project))) return c.json({ error: NO_PROJECT }, 400);
+    const [tasks, dormant_count] = await Promise.all([
+      listTasks(c.env.DB, filter),
+      countTasks(c.env.DB, "dormant"),
+    ]);
+    return c.json({ tasks, dormant_count });
+  });
+
+  app.patch("/api/tasks/:id", async (c) => {
+    const change = parseTaskChange(await readJson(c.req.raw));
+    if (typeof change === "string") return c.json({ error: change }, 400);
+    const task = await getTask(c.env.DB, c.req.param("id"));
+    if (!task) return c.json({ error: "タスクが見つからない" }, 404);
+    if (await missingProject(c.env.DB, change.fields.project_id)) return c.json({ error: NO_PROJECT }, 400);
+    const updated = await updateTask(c.env.DB, task, change, "user", deps.now());
+    if (!updated) return c.json({ error: `${task.status} から ${change.status} へは変えられない` }, 409);
+    return c.json({ task: updated });
+  });
+
+  app.post("/api/projects", async (c) => {
+    const change = parseProjectChange(await readJson(c.req.raw));
+    if (typeof change === "string") return c.json({ error: change }, 400);
+    if (change.fields.name === undefined) return c.json({ error: "name は空にできない" }, 400);
+    if (change.fields.status !== undefined) return c.json({ error: "status は作った後に変える" }, 400);
+    const project = await createProject(c.env.DB, change.fields.name, change.fields.memo ?? null, change.tags ?? [], deps.now());
+    return c.json({ project }, 201);
+  });
+
+  app.get("/api/projects", async (c) => {
+    const status = c.req.query("status") ?? "active";
+    if (status !== "all" && !isProjectStatus(status)) return c.json({ error: `status が不正である: ${status}` }, 400);
+    return c.json({ projects: await listProjects(c.env.DB, status === "all" ? null : status) });
+  });
+
+  app.patch("/api/projects/:id", async (c) => {
+    const change = parseProjectChange(await readJson(c.req.raw));
+    if (typeof change === "string") return c.json({ error: change }, 400);
+    if (Object.keys(change.fields).length === 0 && !change.tags) return c.json({ error: "変更する項目が無い" }, 400);
+    if (!(await getProject(c.env.DB, c.req.param("id")))) return c.json({ error: "プロジェクトが見つからない" }, 404);
+    return c.json({ project: await updateProject(c.env.DB, c.req.param("id"), change, deps.now()) });
+  });
+
+  app.get("/api/tags", async (c) => c.json({ tags: await listTags(c.env.DB) }));
+
+  app.get("/api/review", async (c) => c.json(await weeklyReview(c.env.DB, deps.now(), deps.random)));
+
+  app.post("/api/review/:id", async (c) => {
+    const { action } = await readJson(c.req.raw);
+    if (!isReviewAction(action)) return c.json({ error: "action は keep / someday / drop のどれかにする" }, 400);
+    const task = await getTask(c.env.DB, c.req.param("id"));
+    if (!task) return c.json({ error: "タスクが見つからない" }, 404);
+    const sorted = await sortTask(c.env.DB, task, action, deps.now());
+    if (!sorted) return c.json({ error: `${task.status} のタスクは仕分けられない` }, 409);
+    return c.json(sorted);
+  });
+
+  return app;
+}
+
+// ここから下は HTTP の入力を検証してドメインの型に変える境界である。
+
+type Body = Record<string, unknown>;
+
+async function readJson(req: Request): Promise<Body> {
+  const body: unknown = await req.json().catch(() => null);
+  return typeof body === "object" && body !== null && !Array.isArray(body) ? (body as Body) : {};
+}
+
+const NO_PROJECT = "project_id のプロジェクトが見つからない";
+
+/** id が指すプロジェクトが無いとき true。null と未指定は「未分類」なので false。 */
+async function missingProject(db: D1Database, id: string | null | undefined): Promise<boolean> {
+  return typeof id === "string" && !(await getProject(db, id));
+}
+
+/** 既定は active。q・project・tag のどれかがあれば状態に関係なく探す。status=all は全状態。 */
+function parseListFilter(query: Record<string, string | undefined>): ListFilter | string {
+  const rest = { q: query.q?.trim() || null, project: query.project?.trim() || null, tag: query.tag?.trim() || null };
+  const narrowed = rest.q !== null || rest.project !== null || rest.tag !== null;
+  const { status } = query;
+  if (status === undefined) return { status: narrowed ? null : "active", ...rest };
+  if (status === "all") return { status: null, ...rest };
+  return isTaskStatus(status) ? { status, ...rest } : `status が不正である: ${status}`;
+}
+
+const TAG_MAX = 50;
+
+/** タグの名前の配列を読む。前後の空白と重複を落とす。配列でなければ undefined を返す。 */
+function parseTags(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const names = value.map((v) => (typeof v === "string" ? v.trim() : ""));
+  if (names.some((name) => !name || name.length > TAG_MAX)) return undefined;
+  return [...new Set(names)];
+}
+
+const TAGS_ERROR = `tags は${TAG_MAX}字までの名前の配列で指定する`;
+
+function parseProjectChange(body: Body): ProjectChange | string {
+  const change: ProjectChange = { fields: {} };
+  if ("name" in body) {
+    const name = typeof body.name === "string" ? body.name.trim() : "";
+    if (!name) return "name は空にできない";
+    change.fields.name = name;
+  }
+  if ("memo" in body) change.fields.memo = body.memo === null ? null : String(body.memo);
+  if ("status" in body) {
+    if (!isProjectStatus(body.status)) return `status が不正である: ${String(body.status)}`;
+    change.fields.status = body.status;
+  }
+  if ("tags" in body) {
+    const tags = parseTags(body.tags);
+    if (!tags) return TAGS_ERROR;
+    change.tags = tags;
+  }
+  return change;
+}
+
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+function parseDate(value: unknown): string | null | undefined {
+  if (value === null) return null;
+  if (typeof value !== "string" || !DATE.test(value)) return undefined;
+  const d = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().startsWith(value) ? value : undefined;
+}
+
+/** 本文にある項目だけを読む。不正な値があればエラーの文を返す。 */
+function parseFields(body: Body): Partial<TaskFields> | string {
+  const fields: Partial<TaskFields> = {};
+  if ("title" in body) {
+    const title = typeof body.title === "string" ? body.title.trim() : "";
+    if (!title) return "title は空にできない";
+    fields.title = title;
+  }
+  if ("memo" in body) fields.memo = body.memo === null ? null : String(body.memo);
+  for (const key of ["hard_due", "soft_target"] as const) {
+    if (!(key in body)) continue;
+    const date = parseDate(body[key]);
+    if (date === undefined) return `${key} は YYYY-MM-DD か null で指定する`;
+    fields[key] = date;
+  }
+  if ("project_id" in body) {
+    if (body.project_id !== null && typeof body.project_id !== "string") return "project_id は id か null で指定する";
+    fields.project_id = body.project_id;
+  }
+  return fields;
+}
+
+const ULID = /^[0-9A-HJKMNP-TV-Z]{26}$/;
+
+function parseNewTask(body: Body): { fields: TaskFields; tags: string[]; id?: string } | string {
+  if (body.id !== undefined && (typeof body.id !== "string" || !ULID.test(body.id))) return "id は ULID で指定する";
+  const change = parseTaskChange({ ...body, status: undefined, title: body.title ?? "" });
+  if (typeof change === "string") return change;
+  const fields = { memo: null, hard_due: null, soft_target: null, project_id: null, ...change.fields };
+  return { fields: { ...fields, title: fields.title! }, tags: change.tags ?? [], id: body.id };
+}
+
+function parseTaskChange(body: Body): TaskChange | string {
+  const fields = parseFields(body);
+  if (typeof fields === "string") return fields;
+  const change: TaskChange = { fields };
+  if ("tags" in body) {
+    const tags = parseTags(body.tags);
+    if (!tags) return TAGS_ERROR;
+    change.tags = tags;
+  }
+  if (body.status === undefined) {
+    return Object.keys(fields).length > 0 || change.tags ? change : "変更する項目が無い";
+  }
+  if (!isTaskStatus(body.status)) return `status が不正である: ${String(body.status)}`;
+  return { ...change, status: body.status };
+}

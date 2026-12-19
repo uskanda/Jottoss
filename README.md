@@ -17,11 +17,101 @@ Jottossは、続けることを最優先にした個人用のToDoアプリであ
 | バックエンド | Cloudflare Workers + D1 |
 | クライアント | Web（PWA）を先行し、Androidは後続とする |
 | CLI | `jt`（REST APIを呼ぶ） |
-| 認証 | WebはCloudflare Access、CLIと外部エージェントはAPIトークン |
+| 認証 | Cloudflare Access。CLIと外部エージェントは Access の Service Token を使う |
 
 詳細は[設計ドキュメント](docs/design.md)に書く。
 
 ## 状態
 
-設計段階であり、実装は未着手である。
-最初の目標は、フェーズ1（MVP）の「投入・寝かせ・週次レビュー」を動かすことである。
+フェーズ1（MVP）は `https://jottoss.uskan.dev` で動いている。
+投入・寝かせ・週次レビューが使え、Cloudflare Access が全体を守る。
+
+フェーズ2は前半を実装した。本番にはまだ出していない。
+
+| 機能 | 状態 |
+| --- | --- |
+| プロジェクトとタグ | 実装した（API・CLI・PWA） |
+| PWA でのタスクの編集（メモ・期限・プロジェクト・タグ） | 実装した |
+| PWA のオフライン投入 | 実装した |
+| LLM提案、Googleカレンダー同期、プッシュ通知 | まだ。所有者の決定が要る |
+
+決定の一覧は [plans/phase2-projects-tags/decisions.md](plans/phase2-projects-tags/decisions.md) にある。
+
+## 開発
+
+Node 24 と pnpm を使う。
+
+```sh
+pnpm install
+make verify   # 型検査と、ローカルのD1にマイグレーションを当てたテスト
+make dev      # ローカルのD1を用意し、認証を切って wrangler dev を起動する
+```
+
+`make dev` の後、`http://localhost:8787` で PWA と API が開く。
+寝かせ処理は、別の端末から `curl "http://localhost:8787/__scheduled?cron=0+18+*+*+*"` で動かせる。
+
+| 場所 | 中身 |
+| --- | --- |
+| `src/` | Worker（Hono の REST API と Cron の寝かせ処理）。`src/domain/` に状態遷移表と日付の計算を置く |
+| `public/` | PWA。同じ Worker が Workers Static Assets として配る |
+| `migrations/` | D1 のスキーマ |
+| `cli/jt.ts` | CLI |
+| `test/` | API を通したテスト |
+
+設定値は `wrangler.toml` の `[vars]` に置く。
+
+| 名前 | 意味 |
+| --- | --- |
+| `DORMANT_DAYS` | 寝かせまでの日数。既定は7 |
+| `AUTH_MODE` | `access` で Access の JWT を検証する。`off` はローカル開発とテストのためだけに使う |
+| `ACCESS_TEAM_DOMAIN` | Access のチームドメイン（例: `example.cloudflareaccess.com`） |
+| `ACCESS_AUD` | Access アプリの AUD タグ |
+
+### CLI
+
+`jt` は Node 24 でそのまま動く。
+次の別名を置くと使いやすい。
+
+```sh
+alias jt="node ~/Apps/jottoss/cli/jt.ts"
+```
+
+設定は `~/.config/jottoss/config.json` に置く。
+環境変数 `JOTTOSS_CONFIG` で別のファイルを指定できる。
+
+```json
+{ "url": "https://jottoss.uskan.dev", "clientId": "<Service Token の Client ID>", "clientSecret": "<Client Secret>" }
+```
+
+ローカルの `wrangler dev` に向けるときは `{"url": "http://localhost:8787"}` だけでよい。
+| コマンド | 用途 |
+| --- | --- |
+| `jt add <タイトル> [--due 日付] [--soft 日付] [--project 名前] [--tag 名前]...` | 投入する |
+| `jt ls [--all] [--project 名前\|none] [--tag 名前]` | 一覧。絞り込むと全状態から探す |
+| `jt find <語>` | タイトルで探す |
+| `jt edit <id> [--title 文] [--memo 文] [--due 日付\|none] [--project 名前\|none] [--tag 名前]... [--no-tags]` | 直す |
+| `jt review` | 今週のレビュー |
+| `jt done <id>` | 完了にする |
+| `jt project`、`jt project add <名前>`、`jt project archive <名前>` | プロジェクトの一覧・作成・アーカイブ |
+| `jt tags` | 使っているタグの一覧 |
+
+プロジェクトは名前の一部でも指定できる。`jt help` で使い方を表示する。
+
+### 本番に出す
+
+`make deploy` で、verify の後に本番のD1へマイグレーションを当てて Worker を出す。
+
+### 本番を一から用意する手順
+
+今の本番は用意済みである。作り直すときは次の順に行う。
+
+1. `wrangler login` で Cloudflare にログインする。
+2. `wrangler d1 create jottoss` でD1を作り、`wrangler.toml` の `database_id` を置き換える。
+3. `make deploy` で、スキーマを本番のD1に当ててから Worker を出す。
+   この時点では `ACCESS_AUD` が空なので、API はすべて 401 を返す。
+4. Cloudflare Zero Trust で、`jottoss.uskan.dev` 全体を守る Access のアプリ（Self-hosted）を作る。
+   本人のメールアドレスだけを通す Allow のポリシーを付ける。
+5. CLI 用の Service Token を発行し、同じアプリに、アクションが Service Auth のポリシーで許可する。
+   Allow のポリシーに Service Token を入れても、ログイン画面に飛ばされる。
+6. `wrangler.toml` の `ACCESS_TEAM_DOMAIN` と `ACCESS_AUD` を設定し、もう一度 `make deploy` する。
+7. Service Token を `~/.config/jottoss/config.json` に置き、`jt ls` が通ることを確かめる。
