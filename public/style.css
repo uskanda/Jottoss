@@ -472,3 +472,34 @@ dialog select {
     transition: none !important;
   }
 }
+
+.task:has(.suggestions) {
+  flex-wrap: wrap;
+}
+
+.suggestions {
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0 0 6px calc(var(--tap) + 12px);
+}
+
+.suggestion {
+  display: inline-flex;
+  border: 1px dashed var(--line);
+  border-radius: 999px;
+}
+
+.suggestion button {
+  border: none;
+  background: none;
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  padding: 0 10px;
+}
+
+.suggestion .chip-x {
+  padding: 0;
+}
