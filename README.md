@@ -33,7 +33,9 @@ Jottossは、続けることを最優先にした個人用のToDoアプリであ
 | プロジェクトとタグ | 実装した（API・CLI・PWA） |
 | PWA でのタスクの編集（メモ・期限・プロジェクト・タグ） | 実装した |
 | PWA のオフライン投入 | 実装した |
-| LLM提案、Googleカレンダー同期、プッシュ通知 | まだ。所有者の決定が要る |
+| タグの提案の受け口（承認待ち・承認・却下） | 実装した（API・CLI・PWA）。提案を作る LLM はまだ |
+| アプリアイコン（採用案） | PWA に組み込んだ |
+| LLM による提案の生成、Googleカレンダー同期、プッシュ通知 | まだ。所有者の決定が要る |
 
 決定の一覧は [plans/phase2-projects-tags/decisions.md](plans/phase2-projects-tags/decisions.md) にある。
 
@@ -94,6 +96,9 @@ alias jt="node ~/Apps/jottoss/cli/jt.ts"
 | `jt done <id>` | 完了にする |
 | `jt project`、`jt project add <名前>`、`jt project archive <名前>` | プロジェクトの一覧・作成・アーカイブ |
 | `jt tags` | 使っているタグの一覧 |
+| `jt suggest <id> --tag 名前...` | タグを提案する。承認待ちの提案を置き換える。エージェント向け |
+| `jt accept <id> [タグ]...`、`jt dismiss <id> [タグ]...` | 提案を承認する・断る。タグを書かなければ全部 |
+| `jt ls --suggested` | 承認待ちの提案があるタスク |
 
 プロジェクトは名前の一部でも指定できる。`jt help` で使い方を表示する。
 

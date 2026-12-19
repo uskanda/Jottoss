@@ -14,6 +14,7 @@ type Task = {
   soft_target: string | null;
   project_id: string | null;
   tags: string[];
+  suggested_tags: string[];
 };
 type Project = { id: string; name: string; status: string; tags: string[]; active_count: number };
 type ReviewTask = Task & { reviewed: boolean };
@@ -21,8 +22,9 @@ type ReviewTask = Task & { reviewed: boolean };
 const USAGE = `使い方:
   jt add <タイトル> [--due 日付] [--soft 日付] [--project 名前] [--tag 名前]...
                        投入する（--due はハード期限、--soft は目安。日付は YYYY-MM-DD）
-  jt ls [--all] [--project 名前|none] [--tag 名前]
-                       active の一覧（--all は全状態。絞り込むと全状態から探す）
+  jt ls [--all] [--project 名前|none] [--tag 名前] [--suggested]
+                       active の一覧（--all は全状態。絞り込むと全状態から探す。
+                       --suggested は承認待ちの提案があるもの）
   jt find <語>         状態に関係なくタイトルで探す
   jt edit <id> [--title 文] [--memo 文] [--due 日付|none] [--soft 日付|none]
                [--project 名前|none] [--tag 名前]... [--no-tags]
@@ -33,6 +35,9 @@ const USAGE = `使い方:
   jt project add <名前> [--tag 名前]...
   jt project archive <名前>     アーカイブする（unarchive で戻す）
   jt tags              使っているタグの一覧
+  jt suggest <id> --tag 名前...  タグを提案する（承認待ちの提案を置き換える。エージェント向け）
+  jt accept <id> [タグ]...       提案を承認する（タグを書かなければ全部）
+  jt dismiss <id> [タグ]...      提案を断る（タグを書かなければ全部）
 
 設定: ~/.config/jottoss/config.json に {"url": "...", "clientId": "...", "clientSecret": "..."} を置く。
 環境変数 JOTTOSS_CONFIG で設定ファイルの場所を変えられる。`;
@@ -109,6 +114,7 @@ function line(task: Task): string {
   if (label) parts.push(`[${label}]`);
   if (task.project_id) parts.push(`@${projectNames.get(task.project_id) ?? "?"}`);
   if (task.tags.length > 0) parts.push(task.tags.map((t) => `#${t}`).join(" "));
+  if (task.suggested_tags.length > 0) parts.push(`提案 ${task.suggested_tags.map((t) => `#${t}`).join(" ")}`);
   if (task.hard_due) parts.push(`期限 ${task.hard_due}`);
   if (task.soft_target) parts.push(`目安 ${task.soft_target}`);
   return parts.join("  ");
@@ -172,6 +178,7 @@ async function ls(config: Config, args: string[]) {
   else await loadProjects(config);
   const tag = takeOption(args, "--tag");
   if (tag !== undefined) query.set("tag", tag);
+  if (takeFlag(args, "--suggested")) query.set("suggested", "1");
   const narrowed = query.size > 0;
   if (all) query.set("status", "all");
   const { tasks, dormant_count } = await api<{ tasks: Task[]; dormant_count: number }>(config, "GET", `/api/tasks?${query}`);
@@ -251,6 +258,27 @@ async function tags(config: Config) {
   console.log(list.length > 0 ? list.map((t) => `#${t.name}  ${t.count}件`).join("\n") : "タグはまだありません。");
 }
 
+async function suggest(config: Config, args: string[]) {
+  const tags = takeOptions(args, "--tag");
+  if (tags.length === 0) throw new CliError("提案するタグを書く。例: jt suggest a1b2c3 --tag お金");
+  const task = await resolveTask(config, args[0]);
+  const { task: updated } = await api<{ task: Task }>(config, "POST", `/api/tasks/${task.id}/suggestions`, { tags });
+  await loadProjects(config);
+  console.log(`提案しました: ${line(updated)}`);
+}
+
+/** 提案を承認するか断る。タグを書かなければ、そのタスクの提案すべてを対象にする。 */
+async function resolveSuggestions(config: Config, args: string[], action: "accept" | "dismiss") {
+  let task = await resolveTask(config, args[0]);
+  const names = args.length > 1 ? args.slice(1).map((name) => name.replace(/^#/, "")) : task.suggested_tags;
+  if (names.length === 0) throw new CliError("このタスクに承認待ちの提案は無い");
+  for (const tag of names) {
+    ({ task } = await api<{ task: Task }>(config, "POST", `/api/tasks/${task.id}/suggestions/${action}`, { tag }));
+  }
+  await loadProjects(config);
+  console.log(`${action === "accept" ? "承認しました" : "断りました"}: ${line(task)}`);
+}
+
 const REVIEW_KEYS: Record<string, { action: string; label: string }> = {
   k: { action: "keep", label: "続ける" },
   s: { action: "someday", label: "いつか" },
@@ -316,6 +344,9 @@ async function main(argv: string[]) {
     done,
     project,
     tags,
+    suggest,
+    accept: (config, args) => resolveSuggestions(config, args, "accept"),
+    dismiss: (config, args) => resolveSuggestions(config, args, "dismiss"),
   };
   const run = commands[command];
   if (!run) throw new CliError(`知らないコマンド: ${command}\n\n${USAGE}`);

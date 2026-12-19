@@ -13,6 +13,7 @@ export type Task = {
   soft_target: string | null; // YYYY-MM-DD (Asia/Tokyo)
   project_id: string | null; // 0〜1個のプロジェクトに属する
   tags: string[]; // 本人が確定したタグの名前。名前の順
+  suggested_tags: string[]; // 承認待ちの提案。承認するまでタグとしては数えない
   last_touched_at: string; // ISO 8601 UTC。本人の操作でだけ進む
   created_at: string;
   updated_at: string;
