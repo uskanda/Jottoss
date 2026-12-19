@@ -297,7 +297,9 @@ $("capture").addEventListener("submit", async (event) => {
   renderHomeStatus();
   try {
     const { task } = await api("POST", "/api/tasks", body);
-    pending.replaceWith(activeItem(task));
+    const item = activeItem(task);
+    pending.replaceWith(item);
+    watchSuggestions(item, task);
   } catch (error) {
     pending.remove();
     if (error instanceof UiError && error.offline) {
@@ -311,6 +313,22 @@ $("capture").addEventListener("submit", async (event) => {
     renderHomeStatus();
   }
 });
+
+// タグの提案は、投入の応答の後でサーバーが作る。少し待ってから読み直し、届いていれば行を差し替える。
+const SUGGESTION_CHECKS_MS = [3000, 8000];
+
+async function watchSuggestions(item, task) {
+  if (task.tags.length > 0) return; // タグを付けて入れたものには提案が来ない
+  for (const delay of SUGGESTION_CHECKS_MS) {
+    await new Promise((resolve) => setTimeout(resolve, delay));
+    if (!item.isConnected) return;
+    const latest = await api("GET", `/api/tasks/${task.id}`).catch(() => null);
+    if (latest?.task.suggested_tags.length) {
+      if (item.isConnected && latest.task.status === "active") item.replaceWith(activeItem(latest.task));
+      return;
+    }
+  }
+}
 
 // --- 直す ---
 

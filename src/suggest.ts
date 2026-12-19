@@ -71,6 +71,8 @@ export async function suggestForNewTask(db: D1Database, suggester: Suggester, ta
   try {
     const existing = (await listTags(db)).map((t) => t.name);
     const tags = (await suggester({ title: task.title, memo: task.memo, existing })).filter((t) => !task.tags.includes(t));
+    // wrangler tail で、提案が作られたかどうかを追えるようにする。
+    console.log(`タグの提案: ${task.id} → ${tags.length > 0 ? tags.join(", ") : "なし"}`);
     if (tags.length > 0) await suggestTags(db, task, tags, now);
   } catch (error) {
     console.error("タグの提案に失敗した", error);

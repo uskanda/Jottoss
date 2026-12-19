@@ -114,6 +114,10 @@ alias jt="node ~/Apps/jottoss/cli/jt.ts"
 4. `make deploy` を実行する。
 5. PWA を開き直してタスクを1件入れ、数秒後に提案のチップが出ることを確かめる。`jt ls` も通ることを確かめる。
 
+タグの提案が出ないときは、`npx wrangler tail jottoss` を開いたまま、タグを付けずにタスクを1件入れる。
+`タグの提案: <id> → お金, 役所` か `→ なし` の行が出れば提案は動いている。`タグの提案に失敗した` の行が出たら、その後のエラーが原因である。
+何も出なければ、Worker が古いか、`TAG_SUGGESTIONS` が `off` になっている。
+
 Workers AI は、Worker と同じアカウントで使える。API キーや Secret の追加は要らない。
 
 ### 本番を一から用意する手順
