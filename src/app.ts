@@ -57,6 +57,11 @@ export function createApp(deps: Deps) {
     return c.json({ tasks, dormant_count });
   });
 
+  app.get("/api/tasks/:id", async (c) => {
+    const task = await getTask(c.env.DB, c.req.param("id"));
+    return task ? c.json({ task }) : c.json({ error: NO_TASK }, 404);
+  });
+
   app.patch("/api/tasks/:id", async (c) => {
     const change = parseTaskChange(await readJson(c.req.raw));
     if (typeof change === "string") return c.json({ error: change }, 400);
