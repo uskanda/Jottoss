@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { api, UiError } from "@/lib/api";
 import { readOutbox, writeOutbox } from "@/lib/outbox";
 import { registerServiceWorker } from "@/lib/service-worker";
-import type { Project, Task } from "@/lib/types";
+import type { Project, Task } from "@jottoss/shared";
 import { ErrorBanner, type ShownError } from "./error-banner";
 import { TaskEditor } from "./task-editor";
 

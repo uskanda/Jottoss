@@ -1,7 +1,11 @@
 packages:
   - web
+  - mobile
+  - packages/*
 allowBuilds:
   esbuild: true
   workerd: true
   sharp: false
   unrs-resolver: true
+  expo-sqlite: false
+  skills: false

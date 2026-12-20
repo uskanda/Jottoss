@@ -1,4 +1,4 @@
-import type { NewTask } from "./types";
+import type { NewTask } from "@jottoss/shared";
 
 // 送信待ち。通信できないときに入れたタスクを端末に置き、つながったら送る。
 const KEY = "jottoss-outbox";

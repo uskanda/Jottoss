@@ -9,8 +9,8 @@ import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
 import { api, UiError } from "@/lib/api";
-import { splitTags } from "@/lib/tags";
-import type { Task, TaskChange } from "@/lib/types";
+import { splitTags } from "@jottoss/shared";
+import type { Task, TaskChange } from "@jottoss/shared";
 import { useApp } from "./app-provider";
 import { ToggleChip } from "./toggle-chip";
 

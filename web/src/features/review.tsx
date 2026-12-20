@@ -8,14 +8,8 @@ import { StatusBadge, taskMeta } from "@/components/app/task-row";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import { readPush, startPush, stopPush, type PushState } from "@/lib/push";
-import { STATUS_LABEL, type ReviewAction, type ReviewItem, type WeeklyReview } from "@/lib/types";
+import { REVIEW_CHOICES, STATUS_LABEL, type ReviewItem, type WeeklyReview } from "@jottoss/shared";
 import { cn } from "@/lib/utils";
-
-const CHOICES: { action: ReviewAction; label: string; result: string }[] = [
-  { action: "keep", label: "続ける", result: "続けることにしました" },
-  { action: "someday", label: "いつか", result: "いつかに回しました" },
-  { action: "drop", label: "捨てる", result: "捨てました" },
-];
 
 /** 今週のレビュー。3〜5件だけを、続ける・いつか・捨てるに仕分ける。 */
 export function ReviewView() {
@@ -58,7 +52,7 @@ function ReviewCard({ item, onSorted }: { item: ReviewItem; onSorted: (item: Rev
   const [result, setResult] = useState<string | null>(null);
   const meta = taskMeta(item, projects);
 
-  const choose = async (choice: (typeof CHOICES)[number]) => {
+  const choose = async (choice: (typeof REVIEW_CHOICES)[number]) => {
     setBusy(true);
     try {
       const data = await api.sort(item.id, choice.action);
@@ -83,7 +77,7 @@ function ReviewCard({ item, onSorted }: { item: ReviewItem; onSorted: (item: Rev
         </p>
       ) : (
         <div className="mt-3 grid grid-cols-3 gap-2">
-          {CHOICES.map((choice) => (
+          {REVIEW_CHOICES.map((choice) => (
             <Button key={choice.action} variant={choice.action === "keep" ? "default" : "outline"} disabled={busy} onClick={() => choose(choice)}>
               {choice.label}
             </Button>

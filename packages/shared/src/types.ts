@@ -1,4 +1,5 @@
 // API の応答の形。サーバーの src/domain/task.ts・src/projects.ts・src/review.ts と合わせる。
+// Web（web/）と Android アプリ（mobile/）の両方が使う。
 
 export const TASK_STATUSES = ["active", "dormant", "someday", "done", "dropped"] as const;
 export type TaskStatus = (typeof TASK_STATUSES)[number];

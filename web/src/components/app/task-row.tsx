@@ -5,23 +5,15 @@ import { useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { api } from "@/lib/api";
-import { tagText } from "@/lib/tags";
-import type { Project, Task } from "@/lib/types";
+import { taskMeta } from "@jottoss/shared";
+import type { Task } from "@jottoss/shared";
 import { cn } from "@/lib/utils";
 import { useApp } from "./app-provider";
 
 /** 行が消えるまでの時間。globals の動きの長さと合わせる。 */
 export const LEAVE_MS = 300;
 
-export function taskMeta(task: Task, projects: Project[]): string {
-  const parts: string[] = [];
-  const project = projects.find((p) => p.id === task.project_id);
-  if (project) parts.push(project.name);
-  if (task.tags.length) parts.push(tagText(task.tags));
-  if (task.hard_due) parts.push(`期限 ${task.hard_due}`);
-  if (task.soft_target) parts.push(`目安 ${task.soft_target}`);
-  return parts.join("・");
-}
+export { taskMeta };
 
 type Props = {
   task: Task;

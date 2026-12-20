@@ -7,7 +7,7 @@ import { RestoreButton } from "@/components/app/restore-button";
 import { StatusBadge, TaskRow } from "@/components/app/task-row";
 import { Input } from "@/components/ui/input";
 import { api } from "@/lib/api";
-import { STATUS_LABEL, type Task } from "@/lib/types";
+import { STATUS_LABEL, type Task } from "@jottoss/shared";
 
 const DEBOUNCE_MS = 250;
 

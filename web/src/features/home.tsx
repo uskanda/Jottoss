@@ -12,8 +12,8 @@ import { Input } from "@/components/ui/input";
 import { useLeaving } from "@/hooks/use-leaving";
 import { api, UiError } from "@/lib/api";
 import { onOutboxChange, readOutbox, serverOutbox, writeOutbox } from "@/lib/outbox";
-import type { NewTask, Task } from "@/lib/types";
-import { newId } from "@/lib/ulid";
+import type { NewTask, Task } from "@jottoss/shared";
+import { newId } from "@jottoss/shared";
 
 // タグの提案は、投入の応答の後でサーバーが作る。少し待ってから読み直し、届いていれば行を差し替える。
 const SUGGESTION_CHECKS_MS = [3000, 8000];

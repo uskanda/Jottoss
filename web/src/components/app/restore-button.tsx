@@ -5,7 +5,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
-import type { Task } from "@/lib/types";
+import type { Task } from "@jottoss/shared";
 import { useApp } from "./app-provider";
 
 /** 今やるに戻すボタン。戻せたら onRestored を呼ぶ。一覧はそこで行を消すか読み直す。 */

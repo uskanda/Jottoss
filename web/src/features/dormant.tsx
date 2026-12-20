@@ -7,7 +7,7 @@ import { RestoreButton } from "@/components/app/restore-button";
 import { TaskRow } from "@/components/app/task-row";
 import { useLeaving } from "@/hooks/use-leaving";
 import { api } from "@/lib/api";
-import type { Task } from "@/lib/types";
+import type { Task } from "@jottoss/shared";
 
 export function DormantView() {
   const { loadProjects, setDormantCount, showError } = useApp();

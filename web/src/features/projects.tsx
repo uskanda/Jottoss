@@ -11,8 +11,8 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { api } from "@/lib/api";
-import { tagText } from "@/lib/tags";
-import type { Project } from "@/lib/types";
+import { tagText } from "@jottoss/shared";
+import type { Project } from "@jottoss/shared";
 
 export function ProjectsView() {
   const { projects, loadProjects, showError } = useApp();
