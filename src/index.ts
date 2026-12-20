@@ -3,6 +3,7 @@ import type { Calendar } from "./calendar";
 import { DAILY_CRON, runDaily } from "./daily";
 import { runWeeklyPush } from "./notify";
 import { webPusher } from "./webpush";
+import { expoSender, runWeeklyExpoPush } from "./expo-push";
 import { googleCalendar, googleConfig } from "./google";
 import { DEFAULT_MODEL, workersAiSuggester } from "./suggest";
 
@@ -38,6 +39,9 @@ export default {
     const now = new Date(controller.scheduledTime);
     // 毎日の処理のほかに Cron は1つだけあり、週次レビューの通知に使う（wrangler.toml）。
     if (controller.cron === DAILY_CRON) ctx.waitUntil(runDaily(env, now, calendarFor(env)));
-    else ctx.waitUntil(runWeeklyPush(env, now, pusherFor(env)));
+    else {
+      ctx.waitUntil(runWeeklyPush(env, now, pusherFor(env)));
+      ctx.waitUntil(runWeeklyExpoPush(env, now, expoSender()));
+    }
   },
 } satisfies ExportedHandler<Env>;

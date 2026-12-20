@@ -11,6 +11,7 @@ import { suggestForNewTask, type Suggester } from "./suggest";
 import { sortTask, weeklyReview } from "./review";
 import { subscribe, unsubscribe, type Subscription } from "./notify";
 import { vapidPublicKey } from "./webpush";
+import { addToken, removeToken, TOKEN as EXPO_TOKEN } from "./expo-push";
 import {
   countTasks,
   createTask,
@@ -165,6 +166,21 @@ export function createApp(deps: Deps) {
     const { endpoint } = await readJson(c.req.raw);
     if (typeof endpoint !== "string") return c.json({ error: "endpoint で指定する" }, 400);
     await unsubscribe(c.env.DB, endpoint);
+    return c.json({ ok: true });
+  });
+
+  // Android アプリ（Expo）の端末の登録。トークンは Expo の通知サービスが決める。
+  app.post("/api/push/expo", async (c) => {
+    const { token } = await readJson(c.req.raw);
+    if (typeof token !== "string" || !EXPO_TOKEN.test(token)) return c.json({ error: "token は Expo の通知トークンで指定する" }, 400);
+    await addToken(c.env.DB, token, deps.now());
+    return c.json({ ok: true }, 201);
+  });
+
+  app.delete("/api/push/expo", async (c) => {
+    const { token } = await readJson(c.req.raw);
+    if (typeof token !== "string") return c.json({ error: "token で指定する" }, 400);
+    await removeToken(c.env.DB, token);
     return c.json({ ok: true });
   });
 
