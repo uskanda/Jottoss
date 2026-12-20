@@ -2,6 +2,7 @@ import { createExecutionContext, createScheduledController, waitOnExecutionConte
 import { env } from "cloudflare:workers";
 import { createApp, type Deps } from "../src/app";
 import worker from "../src/index";
+import type { Calendar } from "../src/calendar";
 import type { Suggester } from "../src/suggest";
 
 type Json = Record<string, any>;
@@ -12,7 +13,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 // API を外から叩く利用者の視点で、時計と乱数だけを差し替えたアプリを作る。
 export function jottoss(
   start: string,
-  options: { env?: Partial<Env>; accessKeys?: Deps["accessKeys"]; suggester?: Suggester } = {},
+  options: { env?: Partial<Env>; accessKeys?: Deps["accessKeys"]; suggester?: Suggester; calendar?: Calendar } = {},
 ) {
   let now = new Date(start);
   let random = () => 0.5;
@@ -21,6 +22,7 @@ export function jottoss(
     random: () => random(),
     accessKeys: options.accessKeys,
     suggester: () => options.suggester ?? null,
+    calendar: () => options.calendar ?? null,
   });
   const bindings = { ...env, ...options.env };
   // 応答の後に動く処理（waitUntil）。settle で終わるのを待つ。

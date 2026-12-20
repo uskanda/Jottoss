@@ -12,5 +12,5 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["jt.ts"]
+  "include": ["jt.ts", "google-setup.ts"]
 }

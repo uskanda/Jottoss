@@ -35,7 +35,8 @@ Jottossは、続けることを最優先にした個人用のToDoアプリであ
 | PWA のオフライン投入 | 実装した |
 | タグの提案（投入後に Workers AI が提案し、本人が承認・却下する） | 実装した（API・CLI・PWA）。本番にはまだ出していない |
 | アプリアイコン（採用案） | PWA に組み込んだ |
-| プロジェクトと期限の提案、Googleカレンダー同期、プッシュ通知 | まだ |
+| Googleカレンダー同期（ハード期限を専用カレンダーへ片方向に流す） | 実装した。本番ではまだ設定していない |
+| プロジェクトと期限の提案、プッシュ通知 | まだ |
 
 決定の一覧は [plans/phase2-projects-tags/decisions.md](plans/phase2-projects-tags/decisions.md) にある。
 
@@ -71,6 +72,14 @@ make dev      # ローカルのD1を用意し、認証を切って wrangler dev 
 | `TAG_SUGGESTIONS` | `off` でタグの提案を止める。`make dev` では止めている |
 | `AI_MODEL` | タグの提案に使う Workers AI のモデル |
 
+Googleカレンダー同期の値は、`wrangler.toml` ではなく Worker の Secret に置く。4つそろったときだけ同期する。
+
+| 名前 | 意味 |
+| --- | --- |
+| `GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET` | Google Cloud の OAuth クライアント（デスクトップ アプリ） |
+| `GOOGLE_REFRESH_TOKEN` | 本人が同意して得たリフレッシュトークン |
+| `GOOGLE_CALENDAR_ID` | 書き込む専用カレンダーの id |
+
 ### CLI
 
 `jt` は Node 24 でそのまま動く。
@@ -101,6 +110,7 @@ alias jt="node ~/Apps/jottoss/cli/jt.ts"
 | `jt suggest <id> --tag 名前...` | タグを提案する。承認待ちの提案を置き換える。エージェント向け |
 | `jt accept <id> [タグ]...`、`jt dismiss <id> [タグ]...` | 提案を承認する・断る。タグを書かなければ全部 |
 | `jt ls --suggested` | 承認待ちの提案があるタスク |
+| `jt calendar sync` | ハード期限のあるタスクをすべてGoogleカレンダーと突き合わせる |
 
 プロジェクトは名前の一部でも指定できる。`jt help` で使い方を表示する。
 
@@ -119,6 +129,31 @@ alias jt="node ~/Apps/jottoss/cli/jt.ts"
 何も出なければ、Worker が古いか、`TAG_SUGGESTIONS` が `off` になっている。
 
 Workers AI は、Worker と同じアカウントで使える。API キーや Secret の追加は要らない。
+
+### Googleカレンダー同期を設定する
+
+ハード期限のあるタスクを、専用カレンダー「Jottoss」に終日の予定として書く。片方向で、カレンダー側の変更は Jottoss に戻らない。
+Google 側の操作は本人が行う。
+
+1. [Google Cloud Console](https://console.cloud.google.com/) でプロジェクトを選ぶか作り、「Google Calendar API」を有効にする。
+2. 「Google Auth Platform」（OAuth 同意画面）を設定する。
+   - 対象は「外部」、アプリ名は Jottoss にする。
+   - データアクセスにスコープ `https://www.googleapis.com/auth/calendar.app.created` を足す。
+   - 公開ステータスを「本番環境」にする。「テスト」のままだと、リフレッシュトークンが7日で切れて同期が止まる。
+     審査は受けなくてよい。同意のときに「確認されていないアプリ」と出るので、「詳細」から進む。
+3. 「クライアント」で OAuth クライアント ID を作る。種類は「デスクトップ アプリ」にする。Client ID と Client Secret を控える。
+4. `wrangler whoami` で本番のアカウントにログインしていることを確かめてから、次を実行する。
+   ```sh
+   node cli/google-setup.ts
+   ```
+   Client ID と Client Secret を聞かれるので入れる。表示された URL をブラウザで開いて許可すると、専用カレンダーを作り、4つの値を Worker の Secret に置く。
+   値は画面に出さない。
+5. `make deploy` で、`migrations/0003` を当てて Worker を出す。
+6. `jt calendar sync` で、今あるハード期限をカレンダーに載せる。Google カレンダーに「Jottoss」が増え、予定が並ぶことを確かめる。
+
+以後は、タスクを変えるたびにすぐ反映し、毎日の Cron でも取りこぼしを拾う。
+同期が止まったときは、`npx wrangler tail jottoss` に出る `カレンダーの同期に失敗した` の行で原因を見る。
+`invalid_grant` なら、リフレッシュトークンが切れたか取り消されている。手順4をやり直す。
 
 ### 本番を一から用意する手順
 

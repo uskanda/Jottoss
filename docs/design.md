@@ -46,7 +46,7 @@ MVPは「投入・寝かせ・週次レビュー」の3つが回ることを完�
 | タグ | タスク・プロジェクトの両方に付与できる | フェーズ2（実装済み） |
 | オフライン投入 | 通信できないときに入れたタスクを端末に置き、つながったら送る | フェーズ2（実装済み） |
 | LLM提案 | プロジェクト・タグ・期限の候補を提案し、ワンタップ承認 | フェーズ2（タグは実装済み。プロジェクトと期限の提案は未着手） |
-| Googleカレンダー連携 | ハード期限のあるタスクのみカレンダーへ同期 | フェーズ2 |
+| Googleカレンダー連携 | ハード期限のあるタスクのみカレンダーへ同期 | フェーズ2（実装済み。本番の設定はまだ） |
 | 週次レビューの通知 | PWAプッシュで通知する。MVPでは通知しない | フェーズ2 |
 | Androidアプリ | PWAで不足が出た場合にネイティブ化を検討 | フェーズ3 |
 | MCPサーバー | API/CLIで足りない場合のみ | 任意 |
@@ -122,7 +122,7 @@ MVPでは D1（SQLite）上に task と task_event の2テーブルだけを置�
 | tag | id, name | フェーズ2。名前は一意 |
 | task_tag | task_id, tag_id, state, source | フェーズ2。state = suggested / confirmed、source = user / llm |
 | project_tag | project_id, tag_id, state, source | フェーズ2。task_tag と同じ構造 |
-| calendar_link | task_id, google_event_id, synced_at | フェーズ2 |
+| calendar_link | task_id, google_event_id, fingerprint, synced_at | フェーズ2。fingerprint は最後に書いた見出しと日付 |
 
 期限は日付だけ（YYYY-MM-DD）で持ち、Asia/Tokyo の日付として扱う。
 時刻を持つ日時は ISO 8601 の UTC で保存する。
@@ -198,6 +198,13 @@ CREATE TABLE project_tag (
   source TEXT NOT NULL CHECK (source IN ('user','llm')),
   PRIMARY KEY (project_id, tag_id)
 );
+
+CREATE TABLE calendar_link (
+  task_id TEXT PRIMARY KEY REFERENCES task(id),
+  google_event_id TEXT NOT NULL,
+  fingerprint TEXT NOT NULL,      -- 最後に書いた見出しと日付
+  synced_at TEXT NOT NULL
+);
 ```
 
 ## システム構成
@@ -248,6 +255,7 @@ Service Token を通すポリシーは、アクションを Service Auth にす�
 | PATCH | `/api/tasks/{id}` | 状態・期限の変更。状態遷移表に無い遷移は拒否する |
 | GET | `/api/review` | 今週のレビュー対象3〜5件 |
 | POST | `/api/review/{id}` | keep / someday / drop の仕分け |
+| POST | `/api/calendar/sync` | ハード期限のあるタスクをすべてGoogleカレンダーと突き合わせる。連携していなければ 503 |
 
 ### プロジェクトとタグのエンドポイント
 
@@ -315,10 +323,20 @@ LLMは「整理を後回しにする」ための補助で、勝手に確定は�
 ### Googleカレンダー連携
 
 - 同期対象は hard_due があるタスクのみである。soft_target は同期しない。
-- hard_due は日付だけなので、終日の予定として作る。
-- 方向はアプリからカレンダーへの片方向を初期値とする。完了・捨てたで予定を削除または更新する。
-- OAuthのリフレッシュトークンは Workers の Secret に置くか、暗号化してD1に保存する。
-- 本体カレンダーを汚さないよう、専用カレンダーへの書き込みを推奨する。
+- hard_due は日付だけなので、終日の予定として作る。予定は「予定なし」（transparent）にして、空き時間の計算を邪魔しない。
+- 方向はアプリからカレンダーへの片方向である（論点9）。カレンダー側で予定を直しても、Jottoss には戻らない。次にそのタスクを変えたときに上書きされる。
+- 完了にしたタスクは、見出しの頭に「✓ 」を付けて残す。捨てたタスクと、期限を外したタスクの予定は消す。いつか・寝かせのタスクは期限があれば載せたままにする。
+- 専用カレンダー「Jottoss」に書く。スコープは `calendar.app.created` で、このアプリが作ったカレンダーにしか触れない。
+- OAuth のクライアントとリフレッシュトークン、カレンダーの id は Workers の Secret に置く（`GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET`、`GOOGLE_REFRESH_TOKEN`、`GOOGLE_CALENDAR_ID`）。4つそろっていなければ同期しない。
+- 予定の id はタスクの id から決める（`jt` と、ULID を16進にしたもの）。書いた後に記録を残せずに終わっても、次の同期で同じ予定を置き直せる。
+
+同期は2か所で動く。
+
+- タスクを作る・直す・状態を変える・レビューで仕分けるたびに、応答を返した後（`waitUntil`）にそのタスクだけを同期する。失敗しても操作は失敗にしない。
+- 毎日の Cron で、寝かせ処理の後に全件を突き合わせ、取りこぼしを拾う。`POST /api/calendar/sync`（`jt calendar sync`）で同じ処理をすぐに動かせる。
+
+`calendar_link` に最後に書いた見出しと日付を残し、変わっていなければ Google を呼ばない。
+同期は本人の操作ではないので、`last_touched_at` もイベントも書かない。
 
 ## フェーズ計画
 
@@ -331,7 +349,7 @@ LLMは「整理を後回しにする」ための補助で、勝手に確定は�
    - Cronによる寝かせ、週次レビュー画面
 2. **フェーズ2**: プロジェクトとタグ、LLMによるプロジェクト/タグ/期限提案、Googleカレンダー同期、週次レビューのプッシュ通知、PWAのオフライン投入。
    - 前半（実装済み）: プロジェクトとタグ、PWAでのタスクの編集、PWAのオフライン投入。決定は [plans/phase2-projects-tags/decisions.md](../plans/phase2-projects-tags/decisions.md) にある。
-   - 後半: LLM提案（タグは実装済み）、Googleカレンダー同期、プッシュ通知。
+   - 後半: LLM提案（タグは実装済み）、Googleカレンダー同期（実装済み）、プッシュ通知。
 3. **フェーズ3**: Androidアプリ（必要なら）、共有インテントからの投入、必要に応じてMCPサーバー。
 
 各フェーズの終わりに「実際に使って続いたか」を振り返り、次に作るものを決め直す。
