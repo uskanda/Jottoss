@@ -1,6 +1,9 @@
 import { syncAll, type Calendar } from "./calendar";
 import { runDormancy } from "./dormancy";
 
+/** 毎日の処理を動かす Cron。wrangler.toml の triggers と同じ文字列にする。 */
+export const DAILY_CRON = "0 18 * * *";
+
 /** 毎日の Cron で動かす処理。寝かせの後に、カレンダーの取りこぼしを拾う。 */
 export async function runDaily(env: Env, now: Date, calendar: Calendar | null): Promise<void> {
   await runDormancy(env.DB, now, dormantDays(env));

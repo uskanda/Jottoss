@@ -8,9 +8,13 @@ preview_urls = false
 routes = [{ pattern = "jottoss.uskan.dev", custom_domain = true }]
 
 # PWA と API を同じ Worker から配る。Access のアプリ1つで両方を守るため。
+# PWA は web/ の Next.js を静的に書き出したもの（make web で作る）。静的ファイルへの要求は Worker の課金に数えない。
+# /dormant のような URL は dormant.html を返し、無い URL には 404.html を返す。
 [assets]
-directory = "./public"
+directory = "./web/out"
 run_worker_first = ["/api/*"]
+html_handling = "auto-trailing-slash"
+not_found_handling = "404-page"
 
 [[d1_databases]]
 binding = "DB"
@@ -22,15 +26,18 @@ migrations_dir = "migrations"
 [ai]
 binding = "AI"
 
-# 毎日 03:00 (Asia/Tokyo) に寝かせ処理を動かす。
+# 1つ目: 毎日 03:00 (Asia/Tokyo) に寝かせ処理とカレンダーの突き合わせを動かす。src/daily.ts の DAILY_CRON と同じにする。
+# 2つ目: 週次レビューの通知。日曜 20:00 (Asia/Tokyo) = 日曜 11:00 UTC。曜日や時刻はここを書き換えて変える。
 [triggers]
-crons = ["0 18 * * *"]
+crons = ["0 18 * * *", "0 11 * * SUN"]
 
 [vars]
 DORMANT_DAYS = "7"
 # off にするとタグの提案を作らない。モデルを変えるときは AI_MODEL を書き換える。
 TAG_SUGGESTIONS = "on"
 AI_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+# 通知の送り主として、プッシュサービスに伝える連絡先。
+PUSH_SUBJECT = "https://jottoss.uskan.dev"
 AUTH_MODE = "access"
 ACCESS_TEAM_DOMAIN = "solitary-haze-ceca.cloudflareaccess.com"
 ACCESS_AUD = "c007813d46b7bd2f87fa535d47c18af0ea3472bbec318c42003f53c13e6ea866"

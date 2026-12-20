@@ -1,0 +1,189 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { toast } from "sonner";
+import { useApp } from "@/components/app/app-provider";
+import { StatusText } from "@/components/app/page-title";
+import { CheckButton, StatusBadge, TaskRow } from "@/components/app/task-row";
+import { ToggleChip } from "@/components/app/toggle-chip";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { useLeaving } from "@/hooks/use-leaving";
+import { api, UiError } from "@/lib/api";
+import { onOutboxChange, readOutbox, serverOutbox, writeOutbox } from "@/lib/outbox";
+import type { NewTask, Task } from "@/lib/types";
+import { newId } from "@/lib/ulid";
+
+// タグの提案は、投入の応答の後でサーバーが作る。少し待ってから読み直し、届いていれば行を差し替える。
+const SUGGESTION_CHECKS_MS = [3000, 8000];
+
+/** 今やる。絞り込みは ?project=<id> か ?project=none で、リンクで開ける。 */
+export function HomeView() {
+  const { projects, loadProjects, setDormantCount, showError, outboxSent } = useApp();
+  const router = useRouter();
+  const pathname = usePathname();
+  const project = useSearchParams().get("project");
+  const [tasks, setTasks] = useState<Task[] | null>(null);
+  const [pending, setPending] = useState<NewTask[]>([]);
+  const outbox = useSyncExternalStore(onOutboxChange, readOutbox, serverOutbox);
+  const { leaving, start, cancel, finish } = useLeaving();
+  const mounted = useRef(true);
+
+  const load = useCallback(() => {
+    Promise.all([api.listTasks(project ? { status: "active", project } : {}), loadProjects()]).then(([data]) => {
+      setTasks(data.tasks);
+      setDormantCount(data.dormant_count);
+    }, showError);
+  }, [project, loadProjects, setDormantCount, showError]);
+
+  // 送信待ちを送れたら（outboxSent が増えたら）読み直す。
+  useEffect(() => {
+    mounted.current = true;
+    load();
+    return () => {
+      mounted.current = false;
+    };
+  }, [load, outboxSent]);
+
+  const replaceTask = (task: Task) => setTasks((list) => list?.map((t) => (t.id === task.id ? task : t)) ?? null);
+
+  const watchSuggestions = async (task: Task) => {
+    if (task.tags.length > 0) return; // タグを付けて入れたものには提案が来ない
+    for (const delay of SUGGESTION_CHECKS_MS) {
+      await new Promise((resolve) => setTimeout(resolve, delay));
+      if (!mounted.current) return;
+      const latest = await api.getTask(task.id).catch(() => null);
+      if (latest?.task.suggested_tags.length) {
+        if (latest.task.status === "active") replaceTask(latest.task);
+        return;
+      }
+    }
+  };
+
+  const capture = async (title: string): Promise<boolean> => {
+    // プロジェクトで絞り込んでいるときは、そのプロジェクトに入れる。
+    // id は端末で決める。応答を受け取れずに送り直しても、サーバーは同じ1件として扱う。
+    const body: NewTask = { id: newId(), title, project_id: project && project !== "none" ? project : null };
+    setPending((p) => [body, ...p]);
+    try {
+      const { task } = await api.createTask(body);
+      setTasks((list) => [task, ...(list ?? [])]);
+      void watchSuggestions(task);
+      return true;
+    } catch (e) {
+      if (e instanceof UiError && e.offline) {
+        writeOutbox([...readOutbox(), body]);
+        toast("通信できないので端末に置きました。つながったら送ります");
+        return true;
+      }
+      showError(e);
+      return false;
+    } finally {
+      setPending((p) => p.filter((x) => x.id !== body.id));
+    }
+  };
+
+  const complete = async (task: Task) => {
+    start(task.id);
+    try {
+      await api.updateTask(task.id, { status: "done" });
+      finish(() => setTasks((list) => list?.filter((t) => t.id !== task.id) ?? null));
+      toast("完了にしました", {
+        action: {
+          label: "元に戻す",
+          onClick: () => {
+            api.updateTask(task.id, { status: "active" }).then(load, showError);
+          },
+        },
+      });
+    } catch (e) {
+      cancel(task.id);
+      showError(e);
+    }
+  };
+
+  const setProject = (id: string | null) => router.replace(id ? `${pathname}?project=${encodeURIComponent(id)}` : pathname);
+
+  const activeProjects = projects.filter((p) => p.status === "active");
+  const waiting = [...pending, ...outbox];
+  const empty = tasks !== null && tasks.length === 0 && waiting.length === 0;
+
+  return (
+    <section aria-labelledby="home-title">
+      <h1 id="home-title" className="sr-only">
+        今やる
+      </h1>
+      <CaptureForm onCapture={capture} />
+
+      {activeProjects.length > 0 && (
+        <div role="group" aria-label="プロジェクトで絞り込む" className="flex flex-wrap gap-2 pb-2">
+          {[{ id: null, name: "すべて" }, ...activeProjects, { id: "none", name: "未分類" }].map((choice) => (
+            <ToggleChip key={choice.id ?? "all"} pressed={choice.id === project} onClick={() => setProject(choice.id)}>
+              {choice.name}
+            </ToggleChip>
+          ))}
+        </div>
+      )}
+
+      <ul aria-label="今やる">
+        {waiting.map((item) => (
+          <li key={item.id} className="flex min-h-tap items-center gap-1 border-b border-border text-muted-foreground">
+            <span className="size-tap shrink-0" />
+            <span className="px-2 py-2">
+              {outbox.includes(item) && <StatusBadge>送信待ち</StatusBadge>}
+              {item.title}
+            </span>
+          </li>
+        ))}
+        {tasks?.map((task) => (
+          <TaskRow
+            key={task.id}
+            task={task}
+            leaving={leaving.has(task.id)}
+            onChanged={load}
+            leading={<CheckButton title={task.title} disabled={leaving.has(task.id)} onClick={() => complete(task)} />}
+          />
+        ))}
+      </ul>
+      <StatusText>
+        {tasks === null
+          ? "読み込み中…"
+          : empty
+            ? project
+              ? "ここに今やるものはありません。"
+              : "今やるものはありません。思いついたら1行で入れてください。"
+            : null}
+      </StatusText>
+    </section>
+  );
+}
+
+function CaptureForm({ onCapture }: { onCapture: (title: string) => Promise<boolean> }) {
+  const [value, setValue] = useState("");
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    const title = value.trim();
+    if (!title) return;
+    setValue("");
+    // 入れた文字を失わない。受け付けられなかったときは入力欄に戻す。
+    if (!(await onCapture(title))) setValue((now) => now || title);
+  };
+  return (
+    <form onSubmit={submit} autoComplete="off" className="my-3 flex gap-2">
+      <label htmlFor="capture-input" className="sr-only">
+        タスクを1行で入れる
+      </label>
+      <Input
+        id="capture-input"
+        value={value}
+        onChange={(e) => setValue(e.target.value)}
+        enterKeyHint="done"
+        placeholder="思いついたことを1行で"
+        maxLength={500}
+        required
+      />
+      <Button type="submit">入れる</Button>
+    </form>
+  );
+}
