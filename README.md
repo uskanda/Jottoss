@@ -15,7 +15,7 @@ Jottossは、続けることを最優先にした個人用のToDoアプリであ
 | 項目 | 内容 |
 | --- | --- |
 | バックエンド | Cloudflare Workers + D1 |
-| クライアント | Web（PWA）を先行し、Androidは後続とする。PWA は Next.js・shadcn/ui で作り、静的に書き出して Worker から配る |
+| クライアント | Web（PWA）と Android アプリ。PWA は Next.js・shadcn/ui で作り、静的に書き出して Worker から配る。Android は Expo で作る。API の呼び出しと型は `packages/shared` で共有する |
 | CLI | `jt`（REST APIを呼ぶ） |
 | 認証 | Cloudflare Access。CLIと外部エージェントは Access の Service Token を使う |
 
@@ -38,6 +38,7 @@ Jottossは、続けることを最優先にした個人用のToDoアプリであ
 | Googleカレンダー同期（ハード期限を専用カレンダーへ片方向に流す） | 本番で動いている |
 | Claude 用の MCP サーバー（`/mcp`） | 実装した。本番にはまだ出していない |
 | 週次レビューのプッシュ通知（日曜20時、見直すものがある週だけ） | 実装した。本番ではまだ設定していない |
+| Android アプリ（Expo。投入・一覧・編集・探す・プロジェクト・レビュー・寝かせ・週次の通知） | 実装した。まだビルドして入れていない |
 | プロジェクトと期限の提案 | まだ |
 
 決定の一覧は [plans/phase2-projects-tags/decisions.md](plans/phase2-projects-tags/decisions.md) にある。
@@ -61,6 +62,8 @@ make web-dev  # 画面を直しながら見る。make dev を動かしたまま�
 | 場所 | 中身 |
 | --- | --- |
 | `src/` | Worker（Hono の REST API と Cron の寝かせ処理）。`src/domain/` に状態遷移表と日付の計算を置く |
+| `packages/shared/` | Web と Android で共有する API の呼び出し・型・タグ・id の採番 |
+| `mobile/` | Android アプリ（Expo・Expo Router）。作り方は[Android アプリ](#android-アプリ)にある |
 | `web/` | PWA（Next.js・shadcn/ui）。`make web` で `web/out` に書き出し、同じ Worker が Workers Static Assets として配る。作るときの決まりは[デザイン規約](docs/design-system.md)にある |
 | `.claude/skills/ui-ux-pro-max/` | 画面の設計の相談に使う UI/UX Pro Max skill（MIT ライセンス） |
 | `migrations/` | D1 のスキーマ |
@@ -207,6 +210,51 @@ Google 側の操作は本人が行う。
 
 曜日と時刻は、`wrangler.toml` の `crons` の2つ目（`0 11 * * SUN`、UTC で書く）を書き換えて `make deploy` すれば変わる。
 画面の「日曜20時」の文言は `web/src/features/review.tsx` の `PUSH_NOTE` にある。
+
+### Android アプリ
+
+`mobile/` の Expo アプリである。サーバーは PWA と同じ Worker を使う。
+端末からは、CLI と同じく Access の Service Token で API に入る。トークンは端末の SecureStore に置く。
+週次レビューの通知は、Expo の通知サービス（`exp.host`）を通して送る。Web Push と別に、日曜20時に両方へ送る。
+
+手元で画面を見るときは、`make dev` を動かしたまま次を実行し、Android の Expo Go で QR コードを読む。
+接続先には、Mac の LAN の IP（例: `http://192.168.1.10:8787`）を入れる。
+Expo Go では通知は試せない。
+
+```sh
+cd mobile && npx expo start
+```
+
+#### 自分用の APK を作って入れる
+
+ここは本人のアカウントで行う。
+
+1. Android 用の Service Token を Zero Trust で新しく発行し、Jottoss のアプリの Service Auth のポリシーに足す。
+   CLI と分けておくと、端末をなくしたときにこれだけ取り消せる。
+2. `make deploy` で `migrations/0005` を当てて Worker を出す。通知の送り先を置く表ができる。
+3. [expo.dev](https://expo.dev) のアカウントを作り、`mobile/` で次を実行する。
+   ```sh
+   npx eas-cli@latest login
+   npx eas-cli@latest init
+   ```
+   `init` が `app.json` を書き換えられないと言ったときは、表示された `projectId` を `app.json` の `expo.extra.eas.projectId` に書く。
+4. 通知を使うなら、Firebase の設定をする。通知が要らなければ飛ばしてよい。
+   1. [Firebase Console](https://console.firebase.google.com/) でプロジェクトを作り、Android アプリをパッケージ名 `dev.uskan.jottoss` で足す。`google-services.json` を落として `mobile/` に置く（Git には入れない）。
+   2. EAS に渡す。
+      ```sh
+      npx eas-cli@latest env:set --name GOOGLE_SERVICES_JSON --type file --value ./google-services.json --environment preview --visibility secret
+      ```
+   3. Firebase の 設定 > サービス アカウント で「新しい秘密鍵を生成」し、JSON を落とす。
+   4. `npx eas-cli@latest credentials` で Android > Google Service Account > 「Manage your Google Service Account Key for Push Notifications (FCM V1)」と進み、その JSON を上げる。
+5. APK を作る。
+   ```sh
+   npx eas-cli@latest build --platform android --profile preview
+   ```
+   終わると URL と QR コードが出る。端末で開いて APK を入れる。提供元不明のアプリの許可を求められたら、ブラウザに許す。
+6. アプリを開き、接続先 `https://jottoss.uskan.dev` と、手順1の Client ID・Client Secret を入れる。
+7. 通知を使うなら、レビューのタブの下で通知を有効にする。
+
+コードを直したら、手順5からやり直す。
 
 ### 本番を一から用意する手順
 

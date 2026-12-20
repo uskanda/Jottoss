@@ -116,9 +116,25 @@ Jottoss の画面（`web/`）を作るときの決まりを書く。
 | `web/src/hooks/` | 2つ以上の画面で使う React のフック |
 
 - API はすべて `web/src/lib/api.ts` の `api` を通して呼ぶ。画面から `fetch` を直接呼ばない。
-- API の型は `web/src/lib/types.ts` に置き、サーバーの型と合わせる。
+- API の呼び出し・型・タグの扱い・id の採番・タスクの補足行は `packages/shared`（`@jottoss/shared`）に置き、Web と Android で共有する。サーバーの型と合わせる。
 - shadcn の部品を足したら、高さを `h-tap`、文字を `text-base` に直し、Close のような英語の文を日本語に直す。
 - サーバーで描く機能（Server Actions、`next/image` の最適化、middleware）は使わない。静的に書き出すためである。
+
+## Android アプリ
+
+Android アプリ（`mobile/`、Expo）も、この規約の色・文字・寸法・言葉に従う。
+Web の部品は使えないので、同じ見た目の部品を React Native で作り直してある。
+
+| 場所 | 中身 |
+| --- | --- |
+| `mobile/src/app/` | Expo Router の画面。タブは 今やる・探す・プロジェクト・レビュー |
+| `mobile/src/components/` | ボタン・入力欄・チップ・タスクの行など、画面をまたぐ部品 |
+| `mobile/src/lib/theme.ts` | 色と寸法。上の「色」の表と同じ値にする |
+| `mobile/src/lib/` | 接続先の保存、送信待ち、通知など、画面を持たない処理 |
+
+- 色は `useColors()` から取る。端末のダークモードに従う。
+- 押せるものは高さ 44 以上にする（`size.tap`）。
+- 文言は Web と揃える。Web だけ直したときは Android も直す。
 
 ## skill の使い方
 
