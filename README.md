@@ -36,7 +36,8 @@ Jottossは、続けることを最優先にした個人用のToDoアプリであ
 | タグの提案（投入後に Workers AI が提案し、本人が承認・却下する） | 実装した（API・CLI・PWA）。本番にはまだ出していない |
 | アプリアイコン（採用案） | PWA に組み込んだ |
 | Googleカレンダー同期（ハード期限を専用カレンダーへ片方向に流す） | 実装した。本番ではまだ設定していない |
-| プロジェクトと期限の提案、プッシュ通知 | まだ |
+| 週次レビューのプッシュ通知（日曜20時、見直すものがある週だけ） | 実装した。本番ではまだ設定していない |
+| プロジェクトと期限の提案 | まだ |
 
 決定の一覧は [plans/phase2-projects-tags/decisions.md](plans/phase2-projects-tags/decisions.md) にある。
 
@@ -52,6 +53,7 @@ make dev      # ローカルのD1を用意し、認証を切って wrangler dev 
 
 `make dev` の後、`http://localhost:8787` で PWA と API が開く。
 寝かせ処理は、別の端末から `curl "http://localhost:8787/__scheduled?cron=0+18+*+*+*"` で動かせる。
+週次レビューの通知は `cron=0+11+*+*+SUN` で動く。
 
 | 場所 | 中身 |
 | --- | --- |
@@ -79,6 +81,13 @@ Googleカレンダー同期の値は、`wrangler.toml` ではなく Worker の S
 | `GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET` | Google Cloud の OAuth クライアント（デスクトップ アプリ） |
 | `GOOGLE_REFRESH_TOKEN` | 本人が同意して得たリフレッシュトークン |
 | `GOOGLE_CALENDAR_ID` | 書き込む専用カレンダーの id |
+
+週次レビューの通知の鍵も Secret に置く。
+
+| 名前 | 意味 |
+| --- | --- |
+| `VAPID_KEY` | Web Push の署名に使う P-256 の秘密鍵（JWK）。無ければ通知しない |
+| `PUSH_SUBJECT` | `wrangler.toml` の `[vars]`。プッシュサービスに伝える連絡先 |
 
 ### CLI
 
@@ -154,6 +163,19 @@ Google 側の操作は本人が行う。
 以後は、タスクを変えるたびにすぐ反映し、毎日の Cron でも取りこぼしを拾う。
 同期が止まったときは、`npx wrangler tail jottoss` に出る `カレンダーの同期に失敗した` の行で原因を見る。
 `invalid_grant` なら、リフレッシュトークンが切れたか取り消されている。手順4をやり直す。
+
+### 週次レビューの通知を設定する
+
+日曜 20:00（Asia/Tokyo）に、今週見直すものがあるときだけ、登録した端末へ通知する。見直すものが無い週は通知しない。
+通知を押すとレビューの画面が開く。
+
+1. `npx wrangler whoami` で本番のアカウントにログインしていることを確かめてから、`node cli/push-setup.ts` を実行する。鍵を作って `VAPID_KEY` に置く。
+2. `make deploy` で、`migrations/0004` を当てて Worker を出す。
+3. 通知を受け取りたい端末で PWA を開き、レビューの画面の下にある「日曜20時に通知を受け取る」を押して、通知を許可する。
+   iPhone と iPad では、先に PWA をホーム画面に追加しておく必要がある。
+
+曜日と時刻は、`wrangler.toml` の `crons` の2つ目（`0 11 * * SUN`、UTC で書く）を書き換えて `make deploy` すれば変わる。
+画面の「日曜20時」の文言は `public/app.js` の `PUSH_ON` にある。
 
 ### 本番を一から用意する手順
 

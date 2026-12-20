@@ -9,6 +9,10 @@ const REVIEW_CHOICES = [
 
 const $ = (id) => document.getElementById(id);
 
+// Service Worker の登録。使えないブラウザや登録に失敗したときは null になる。
+const swRegistration =
+  "serviceWorker" in navigator ? navigator.serviceWorker.register("/sw.js").catch(() => null) : Promise.resolve(null);
+
 class UiError extends Error {
   constructor(message, { reload = false, offline = false } = {}) {
     super(message);
@@ -611,6 +615,72 @@ async function loadReview() {
   $("review-status").textContent = data.tasks.length
     ? "1件ずつ、続ける・いつか・捨てるを選んでください。"
     : "今週見直すものはありません。";
+  loadPush().catch(showError);
+}
+
+// --- 週次レビューの通知 ---
+// 日曜20時に、見直すものがある週だけ届く。登録は端末ごとで、この画面から付け外しする。
+
+const PUSH_ON = "日曜20時に、見直すものがある週だけ通知します。";
+
+function pushSupported() {
+  return "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+}
+
+function base64UrlToBytes(text) {
+  const base64 = text.replace(/-/g, "+").replace(/_/g, "/");
+  return Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+}
+
+function showPush(subscribed, note) {
+  $("push-status").textContent = note ?? (subscribed ? PUSH_ON : "");
+  $("push-toggle").textContent = subscribed ? "通知をやめる" : "日曜20時に通知を受け取る";
+  $("push-toggle").onclick = () => (subscribed ? stopPush() : startPush()).catch(showError);
+  $("push-row").hidden = false;
+}
+
+async function loadPush() {
+  const registration = pushSupported() && (await swRegistration);
+  if (!registration) return;
+  const subscription = await registration.pushManager.getSubscription();
+  // 登録済みの端末は、念のため送り直してサーバーの記録とそろえる。
+  if (subscription) await api("POST", "/api/push/subscriptions", subscription.toJSON());
+  showPush(Boolean(subscription));
+}
+
+async function startPush() {
+  $("push-toggle").disabled = true;
+  try {
+    const { key } = await api("GET", "/api/push/key");
+    if ((await Notification.requestPermission()) !== "granted") {
+      showPush(false, "通知が許可されていません。ブラウザかOSの設定で許可してから、もう一度押してください。");
+      return;
+    }
+    const registration = await navigator.serviceWorker.ready; // 購読には動いている Service Worker が要る
+    const subscription = await registration.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: base64UrlToBytes(key),
+    });
+    await api("POST", "/api/push/subscriptions", subscription.toJSON());
+    showPush(true);
+  } finally {
+    $("push-toggle").disabled = false;
+  }
+}
+
+async function stopPush() {
+  $("push-toggle").disabled = true;
+  try {
+    const registration = await swRegistration;
+    const subscription = await registration?.pushManager.getSubscription();
+    if (subscription) {
+      await api("DELETE", "/api/push/subscriptions", { endpoint: subscription.endpoint });
+      await subscription.unsubscribe();
+    }
+    showPush(false);
+  } finally {
+    $("push-toggle").disabled = false;
+  }
 }
 
 // --- 画面の切り替え ---
@@ -643,6 +713,4 @@ window.addEventListener("hashchange", route);
 route();
 flushOutbox().catch(showError);
 
-if ("serviceWorker" in navigator) {
-  navigator.serviceWorker.register("/sw.js").catch(() => {});
-}
+

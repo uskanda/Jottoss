@@ -7,6 +7,8 @@ import { listTags } from "./tags";
 import { syncAll, syncTask, type Calendar } from "./calendar";
 import { suggestForNewTask, type Suggester } from "./suggest";
 import { sortTask, weeklyReview } from "./review";
+import { subscribe, unsubscribe, type Subscription } from "./notify";
+import { vapidPublicKey } from "./webpush";
 import {
   countTasks,
   createTask,
@@ -143,6 +145,26 @@ export function createApp(deps: Deps) {
     return c.json(sorted);
   });
 
+  // 週次レビューの通知。ブラウザは公開鍵で購読を作り、その購読をここに登録する。
+  app.get("/api/push/key", (c) => {
+    if (!c.env.VAPID_KEY) return c.json({ error: "通知の鍵を設定していない" }, 503);
+    return c.json({ key: vapidPublicKey(c.env.VAPID_KEY) });
+  });
+
+  app.post("/api/push/subscriptions", async (c) => {
+    const sub = parseSubscription(await readJson(c.req.raw));
+    if (!sub) return c.json({ error: "endpoint は https の URL、keys は p256dh と auth で指定する" }, 400);
+    await subscribe(c.env.DB, sub, deps.now());
+    return c.json({ ok: true }, 201);
+  });
+
+  app.delete("/api/push/subscriptions", async (c) => {
+    const { endpoint } = await readJson(c.req.raw);
+    if (typeof endpoint !== "string") return c.json({ error: "endpoint で指定する" }, 400);
+    await unsubscribe(c.env.DB, endpoint);
+    return c.json({ ok: true });
+  });
+
   // 期限のあるタスクをすべてカレンダーと突き合わせる。連携を設定した直後に、それまでのタスクを載せるのに使う。
   app.post("/api/calendar/sync", async (c) => {
     const calendar = deps.calendar(c.env);
@@ -215,6 +237,16 @@ function parseProjectChange(body: Body): ProjectChange | string {
     change.tags = tags;
   }
   return change;
+}
+
+/** ブラウザの PushSubscription.toJSON() の形を読む。 */
+function parseSubscription(body: Body): Subscription | null {
+  const { endpoint, keys } = body;
+  if (typeof endpoint !== "string" || !URL.canParse(endpoint) || new URL(endpoint).protocol !== "https:") return null;
+  if (typeof keys !== "object" || keys === null) return null;
+  const { p256dh, auth } = keys as Record<string, unknown>;
+  if (typeof p256dh !== "string" || typeof auth !== "string") return null;
+  return { endpoint, keys: { p256dh, auth } };
 }
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;

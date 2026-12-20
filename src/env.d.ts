@@ -12,6 +12,8 @@ declare namespace Cloudflare {
     GOOGLE_CLIENT_SECRET?: string;
     GOOGLE_REFRESH_TOKEN?: string;
     GOOGLE_CALENDAR_ID?: string;
+    VAPID_KEY?: string;
+    PUSH_SUBJECT?: string;
   }
 }
 

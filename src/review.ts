@@ -35,8 +35,17 @@ async function droppedThisWeek(db: D1Database, now: Date): Promise<number> {
   return row?.n ?? 0;
 }
 
-/** 候補は寝かせ・いつかのうち、過去28日間に提示していないタスク。古い順に並べて選ぶ。 */
-async function present(db: D1Database, week: string, now: Date, random: () => number): Promise<void> {
+/**
+ * 今週見直すものがあるか。まだ選んでいなければ候補があるか、選んだ後なら仕分けていないものが残っているかで決める。
+ * 対象は選ばない。選ぶのは本人がレビューを開いたときである。
+ */
+export async function reviewPending(db: D1Database, now: Date): Promise<boolean> {
+  const presented = await presentedIn(db, isoWeek(now));
+  if (presented.length > 0) return presented.some((task) => !task.reviewed);
+  return (await candidates(db, now)).length > 0;
+}
+
+async function candidates(db: D1Database, now: Date): Promise<{ id: string }[]> {
   const { results } = await db
     .prepare(
       `SELECT id FROM task
@@ -46,7 +55,12 @@ async function present(db: D1Database, week: string, now: Date, random: () => nu
     )
     .bind(daysAgoBoundary(now, REPRESENT_AFTER_DAYS))
     .all<{ id: string }>();
-  const picked = pickForReview(results, random);
+  return results;
+}
+
+/** 候補は寝かせ・いつかのうち、過去28日間に提示していないタスク。古い順に並べて選ぶ。 */
+async function present(db: D1Database, week: string, now: Date, random: () => number): Promise<void> {
+  const picked = pickForReview(await candidates(db, now), random);
   if (picked.length === 0) return;
   const at = now.toISOString();
   // 同じ週の選択が同時に2つ走っても、先に書いたほうだけを残す。
