@@ -10,7 +10,7 @@ routes = [{ pattern = "jottoss.uskan.dev", custom_domain = true }]
 # PWA と API を同じ Worker から配る。Access のアプリ1つで両方を守るため。
 [assets]
 directory = "./public"
-run_worker_first = ["/api/*"]
+run_worker_first = ["/api/*", "/mcp"]
 
 [[d1_databases]]
 binding = "DB"

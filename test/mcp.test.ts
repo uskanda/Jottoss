@@ -6,8 +6,10 @@ type App = ReturnType<typeof jottoss>;
 type Json = Record<string, any>;
 
 // Claude が使うのと同じ MCP のクライアントで、Worker の /mcp に繋ぐ。
-async function connect(jt: App, headers: Record<string, string> = {}) {
-  const client = new Client({ name: "test", version: "1.0.0" });
+// modern は 2026-07-28 版の仕様、legacy はそれより前の initialize で始める版で話す。
+async function connect(jt: App, era: "legacy" | "modern" = "legacy", headers: Record<string, string> = {}) {
+  const versionNegotiation = era === "modern" ? { mode: { pin: "2026-07-28" } as const } : undefined;
+  const client = new Client({ name: "test", version: "1.0.0" }, { versionNegotiation });
   const transport = new StreamableHTTPClientTransport(new URL("https://jottoss.test/mcp"), {
     fetch: jt.fetch,
     requestInit: { headers },
@@ -22,9 +24,9 @@ async function connect(jt: App, headers: Record<string, string> = {}) {
   return { client, call };
 }
 
-it("Claude は MCP でタスクを入れ、探し、直し、完了にできる", async () => {
+it.each(["legacy", "modern"] as const)("Claude は MCP（%s）でタスクを入れ、探し、直し、完了にできる", async (era) => {
   const jt = jottoss("2026-12-15T01:00:00Z");
-  const { client, call } = await connect(jt);
+  const { client, call } = await connect(jt, era);
 
   const tools = (await client.listTools()).tools.map((t) => t.name).sort();
   expect(tools).toEqual(

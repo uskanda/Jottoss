@@ -1,3 +1,4 @@
+import { createMcpHandler } from "@modelcontextprotocol/server";
 import { Hono, type Context } from "hono";
 import { accessAuth, type AccessKeys } from "./auth";
 import { isTaskStatus, type TaskFields } from "./domain/task";
@@ -5,6 +6,7 @@ import { isReviewAction } from "./domain/review";
 import { createProject, getProject, isProjectStatus, listProjects, updateProject, type ProjectChange } from "./projects";
 import { listTags } from "./tags";
 import { syncAll, syncTask, type Calendar } from "./calendar";
+import { mcpServer, type CallApi } from "./mcp";
 import { suggestForNewTask, type Suggester } from "./suggest";
 import { sortTask, weeklyReview } from "./review";
 import {
@@ -33,6 +35,7 @@ export type Deps = {
 export function createApp(deps: Deps) {
   const app = new Hono<{ Bindings: Env }>();
   app.use("/api/*", accessAuth(deps.accessKeys));
+  app.use("/mcp", accessAuth(deps.accessKeys));
 
   /** タスクを書き換えた後、応答を返してからカレンダーに反映する。 */
   const syncLater = (c: Context<{ Bindings: Env }>, taskId: string) => {
@@ -148,6 +151,23 @@ export function createApp(deps: Deps) {
     const calendar = deps.calendar(c.env);
     if (!calendar) return c.json({ error: "Googleカレンダーの連携を設定していない" }, 503);
     return c.json(await syncAll(c.env.DB, calendar, deps.now()));
+  });
+
+  // Claude などの MCP クライアントの入口（Streamable HTTP）。ツールは上の API を同じ要求の認証で呼ぶ。
+  app.all("/mcp", (c) => {
+    const headers: Record<string, string> = {};
+    const token = c.req.header("Cf-Access-Jwt-Assertion");
+    if (token) headers["Cf-Access-Jwt-Assertion"] = token;
+    const callApi: CallApi = async (method, path, body) => {
+      const init: RequestInit = { method, headers: { ...headers } };
+      if (body !== undefined) {
+        init.headers = { ...headers, "content-type": "application/json" };
+        init.body = JSON.stringify(body);
+      }
+      const res = await app.request(path, init, c.env, c.executionCtx);
+      return { status: res.status, body: await res.json() };
+    };
+    return createMcpHandler(() => mcpServer(callApi)).fetch(c.req.raw);
   });
 
   return app;
