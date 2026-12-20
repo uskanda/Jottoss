@@ -1,5 +1,6 @@
 "use client";
 
+import { CircleSlash } from "lucide-react";
 import { useEffect, useId, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -10,11 +11,14 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Textarea } from "@/components/ui/textarea";
 import { api, UiError } from "@/lib/api";
 import { splitTags } from "@/lib/tags";
-import type { Task, TaskChange } from "@/lib/types";
+import type { Task, TaskChange, TaskStatus } from "@/lib/types";
 import { useApp } from "./app-provider";
 import { ToggleChip } from "./toggle-chip";
 
 type Editing = { task: Task; onSaved: () => void } | null;
+
+/** 本人が捨てられる状態。完了と捨てたものは、先に今やるに戻す。 */
+const DROPPABLE: readonly TaskStatus[] = ["active", "dormant", "someday"];
 
 /** タスクを直すダイアログ。画面に1つだけ置き、どの一覧からも開く。 */
 export function TaskEditor({ editing, onClose }: { editing: Editing; onClose: () => void }) {
@@ -28,7 +32,7 @@ export function TaskEditor({ editing, onClose }: { editing: Editing; onClose: ()
 }
 
 function EditorForm({ task, onSaved, onClose }: { task: Task; onSaved: () => void; onClose: () => void }) {
-  const { projects } = useApp();
+  const { projects, showError } = useApp();
   const id = useId();
   const [title, setTitle] = useState(task.title);
   const [memo, setMemo] = useState(task.memo ?? "");
@@ -81,6 +85,30 @@ function EditorForm({ task, onSaved, onClose }: { task: Task; onSaved: () => voi
     } catch (e) {
       // 入れた内容は残し、ダイアログの中で理由を伝える。
       setError(e instanceof UiError ? e.message : "保存できませんでした。もう一度試してください。");
+      if (!(e instanceof UiError)) console.error(e);
+      setSaving(false);
+    }
+  };
+
+  // 捨てるのは取り消せる操作なので、確かめずに行い、トーストで元に戻せるようにする。
+  // 直しかけの内容は保存しない。捨てるのは、直すのとは別の操作である。
+  const drop = async () => {
+    setSaving(true);
+    try {
+      await api.updateTask(task.id, { status: "dropped" });
+      onClose();
+      toast("捨てました。やらないと決められました", {
+        action: {
+          label: "元に戻す",
+          // 捨てたものから戻せる先は今やるだけである（src/domain/task.ts の遷移表）。
+          onClick: () => {
+            api.updateTask(task.id, { status: "active" }).then(onSaved, showError);
+          },
+        },
+      });
+      onSaved();
+    } catch (e) {
+      setError(e instanceof UiError ? e.message : "捨てられませんでした。もう一度試してください。");
       if (!(e instanceof UiError)) console.error(e);
       setSaving(false);
     }
@@ -155,6 +183,12 @@ function EditorForm({ task, onSaved, onClose }: { task: Task; onSaved: () => voi
       )}
 
       <DialogFooter className="gap-2">
+        {DROPPABLE.includes(task.status) && (
+          <Button type="button" variant="ghost" className="text-muted-foreground sm:mr-auto" disabled={saving} onClick={drop}>
+            <CircleSlash aria-hidden />
+            捨てる
+          </Button>
+        )}
         <Button type="button" variant="outline" onClick={onClose}>
           やめる
         </Button>

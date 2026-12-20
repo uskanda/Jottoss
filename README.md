@@ -119,6 +119,8 @@ alias jt="node ~/Apps/jottoss/cli/jt.ts"
 | `jt edit <id> [--title 文] [--memo 文] [--due 日付\|none] [--project 名前\|none] [--tag 名前]... [--no-tags]` | 直す |
 | `jt review` | 今週のレビュー |
 | `jt done <id>` | 完了にする |
+| `jt drop <id>` | 捨てる。データは残り、`jt find` で見つかる |
+| `jt restore <id>` | 今やるに戻す |
 | `jt project`、`jt project add <名前>`、`jt project archive <名前>` | プロジェクトの一覧・作成・アーカイブ |
 | `jt tags` | 使っているタグの一覧 |
 | `jt suggest <id> --tag 名前...` | タグを提案する。承認待ちの提案を置き換える。エージェント向け |

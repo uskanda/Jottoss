@@ -31,6 +31,8 @@ const USAGE = `使い方:
                        直す。--tag は付け直しで、書いたタグだけが残る
   jt review            今週のレビュー（続ける / いつか / 捨てる）
   jt done <id>         完了にする（id は一覧に出る末尾6文字でよい）
+  jt drop <id>         捨てる（データは残る。探すと見つかり、jt restore で戻せる）
+  jt restore <id>      今やるに戻す（捨てた・完了・寝かせ・いつかから）
   jt project           プロジェクトの一覧（--all はアーカイブも）
   jt project add <名前> [--tag 名前]...
   jt project archive <名前>     アーカイブする（unarchive で戻す）
@@ -202,6 +204,18 @@ async function done(config: Config, args: string[]) {
   console.log(`完了にしました: ${line(updated)}`);
 }
 
+async function drop(config: Config, args: string[]) {
+  const task = await resolveTask(config, args[0]);
+  const { task: updated } = await api<{ task: Task }>(config, "PATCH", `/api/tasks/${task.id}`, { status: "dropped" });
+  console.log(`捨てました（やらないと決められました）: ${line(updated)}`);
+}
+
+async function restore(config: Config, args: string[]) {
+  const task = await resolveTask(config, args[0]);
+  const { task: updated } = await api<{ task: Task }>(config, "PATCH", `/api/tasks/${task.id}`, { status: "active" });
+  console.log(`今やるに戻しました: ${line(updated)}`);
+}
+
 const dateOrNone = (value: string | undefined) => (value === "none" ? null : value);
 
 async function edit(config: Config, args: string[]) {
@@ -349,6 +363,8 @@ async function main(argv: string[]) {
     edit,
     review,
     done,
+    drop,
+    restore,
     project,
     tags,
     suggest,
