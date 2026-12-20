@@ -5,7 +5,9 @@ verify: typecheck lint web test
 typecheck:
 	./node_modules/.bin/tsc -p .
 	./node_modules/.bin/tsc -p cli
+	./node_modules/.bin/tsc -p packages/shared
 	cd web && ./node_modules/.bin/tsc --noEmit
+	cd mobile && ./node_modules/.bin/tsc --noEmit
 
 lint:
 	cd web && ./node_modules/.bin/eslint .
