@@ -35,7 +35,8 @@ Jottossは、続けることを最優先にした個人用のToDoアプリであ
 | PWA のオフライン投入 | 実装した |
 | タグの提案（投入後に Workers AI が提案し、本人が承認・却下する） | 実装した（API・CLI・PWA）。本番にはまだ出していない |
 | アプリアイコン（採用案） | PWA に組み込んだ |
-| Googleカレンダー同期（ハード期限を専用カレンダーへ片方向に流す） | 実装した。本番ではまだ設定していない |
+| Googleカレンダー同期（ハード期限を専用カレンダーへ片方向に流す） | 本番で動いている |
+| Claude 用の MCP サーバー（`/mcp`） | 実装した。本番にはまだ出していない |
 | 週次レビューのプッシュ通知（日曜20時、見直すものがある週だけ） | 実装した。本番ではまだ設定していない |
 | プロジェクトと期限の提案 | まだ |
 
@@ -63,6 +64,7 @@ make web-dev  # 画面を直しながら見る。make dev を動かしたまま�
 | `web/` | PWA（Next.js・shadcn/ui）。`make web` で `web/out` に書き出し、同じ Worker が Workers Static Assets として配る。作るときの決まりは[デザイン規約](docs/design-system.md)にある |
 | `.claude/skills/ui-ux-pro-max/` | 画面の設計の相談に使う UI/UX Pro Max skill（MIT ライセンス） |
 | `migrations/` | D1 のスキーマ |
+| `src/mcp.ts` | MCP サーバーのツール。REST API を同じ Worker の中で呼ぶ |
 | `cli/jt.ts` | CLI |
 | `test/` | API を通したテスト |
 
@@ -125,6 +127,32 @@ alias jt="node ~/Apps/jottoss/cli/jt.ts"
 | `jt calendar sync` | ハード期限のあるタスクをすべてGoogleカレンダーと突き合わせる |
 
 プロジェクトは名前の一部でも指定できる。`jt help` で使い方を表示する。
+
+### Claude から使う（MCP）
+
+同じ Worker が `https://jottoss.uskan.dev/mcp` で MCP サーバー（Streamable HTTP）を出す。
+Claude はここから、タスクの一覧・検索・投入・編集・完了、プロジェクトとタグ、タグの提案、週次レビューの仕分けを行える。
+タグの提案の承認と却下は本人の操作なので、ツールには入れていない。
+ツールは REST API を呼ぶだけなので、検証・カレンダーへの反映・タグの提案は API と同じに動く。
+入口は API と同じく Cloudflare Access が守り、Worker も Access の JWT を確かめる。
+
+Claude Code からは、CLI と同じ Service Token で繋ぐ。
+
+```sh
+claude mcp add --transport http --scope user jottoss https://jottoss.uskan.dev/mcp \
+  --header "CF-Access-Client-Id: <Service Token の Client ID>" \
+  --header "CF-Access-Client-Secret: <Client Secret>"
+```
+
+ローカルの `make dev` に向けるときは、`http://localhost:8787/mcp` をヘッダー無しで登録する。
+
+Claude のアプリ（Web・デスクトップ・モバイル）のカスタムコネクタは、ヘッダーを送れず OAuth だけに対応する。
+使うには、Access のアプリで Managed OAuth を有効にする。まだ試していない。
+
+1. Zero Trust の Access controls > Applications で Jottoss のアプリを開き、Advanced settings の「Managed OAuth」を有効にする。
+   Allowed redirect URIs に Claude のコールバック URL を入れる。
+2. CLI の Service Token が今までどおり通ることを `jt ls` で確かめる。
+3. Claude の設定 > コネクタで、URL `https://jottoss.uskan.dev/mcp` のカスタムコネクタを足し、Access のログインを通す。
 
 ### 本番に出す
 

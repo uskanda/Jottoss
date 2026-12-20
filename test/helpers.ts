@@ -41,6 +41,13 @@ export function jottoss(
     return { status: res.status, body: isJson ? await res.json() : { text: await res.text() } };
   }
 
+  /** Request をそのまま Worker に渡す。MCP のクライアントの fetch に使う。 */
+  async function fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+    const ctx = createExecutionContext();
+    contexts.push(ctx);
+    return app.request(new Request(input, init), undefined, bindings, ctx);
+  }
+
   return {
     setNow(iso: string) {
       now = new Date(iso);
@@ -60,6 +67,7 @@ export function jottoss(
     review: () => call("GET", "/api/review"),
     sort: (id: string, action: string) => call("POST", `/api/review/${id}`, { action }),
     call,
+    fetch,
   };
 }
 

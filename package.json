@@ -6,12 +6,15 @@
     "jt": "node cli/jt.ts"
   },
   "dependencies": {
+    "@modelcontextprotocol/server": "2.6.0",
     "hono": "^5.0.2",
-    "jose": "^6.3.1"
+    "jose": "^6.3.1",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "^1.11.3",
     "@cloudflare/workers-types": "^5.20261210.1",
+    "@modelcontextprotocol/client": "2.6.0",
     "@types/node": "^26.6.12",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2",
