@@ -1,8 +1,10 @@
-// 最小の Service Worker。画面のファイルはネットワークを優先し、つながらないときだけ前回の分を出す。
-// 週次レビューの通知も受ける。サーバーは本文の無いプッシュを送るので、文言はここで決める。
-// API は扱わない。オフラインで入れたタスクは、画面の側（app.js の送信待ち）が端末に置いて後で送る。
-const CACHE = "jottoss-shell-v4";
-const SHELL = ["/", "/style.css", "/app.js", "/manifest.webmanifest", "/icon.svg"];
+// 最小の Service Worker。
+// - 画面は Next.js の静的書き出し。/_next/static/ の下は名前に版が入り中身が変わらないので、前回の分を先に使う。
+// - それ以外の画面のファイルはネットワークを優先し、つながらないときだけ前回の分を出す。開いたことのない画面は、今やるの画面で代える。
+// - API は扱わない。オフラインで入れたタスクは、画面の側（送信待ち）が端末に置いて後で送る。
+// - 週次レビューの通知も受ける。サーバーは本文の無いプッシュを送るので、文言はここで決める。
+const CACHE = "jottoss-shell-v5";
+const SHELL = ["/", "/manifest.webmanifest", "/icon.svg", "/icon-192.png"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(SHELL)));
@@ -16,19 +18,26 @@ self.addEventListener("activate", (event) => {
   self.clients.claim();
 });
 
+function remember(request, res) {
+  if (res.ok) {
+    const copy = res.clone();
+    caches.open(CACHE).then((cache) => cache.put(request, copy));
+  }
+  return res;
+}
+
 self.addEventListener("fetch", (event) => {
-  const url = new URL(event.request.url);
-  if (event.request.method !== "GET" || url.origin !== location.origin || url.pathname.startsWith("/api/")) return;
+  const { request } = event;
+  const url = new URL(request.url);
+  if (request.method !== "GET" || url.origin !== location.origin || url.pathname.startsWith("/api/")) return;
+  if (url.pathname.startsWith("/_next/static/")) {
+    event.respondWith(caches.match(request).then((hit) => hit ?? fetch(request).then((res) => remember(request, res))));
+    return;
+  }
   event.respondWith(
-    fetch(event.request)
-      .then((res) => {
-        if (res.ok) {
-          const copy = res.clone();
-          caches.open(CACHE).then((cache) => cache.put(event.request, copy));
-        }
-        return res;
-      })
-      .catch(() => caches.match(event.request)),
+    fetch(request)
+      .then((res) => remember(request, res))
+      .catch(async () => (await caches.match(request)) ?? (request.mode === "navigate" ? caches.match("/") : undefined)),
   );
 });
 
@@ -47,8 +56,8 @@ self.addEventListener("notificationclick", (event) => {
   event.waitUntil(
     self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((windows) => {
       const open = windows.find((w) => new URL(w.url).origin === location.origin);
-      if (open) return open.navigate("/#/review").then((w) => (w ?? open).focus());
-      return self.clients.openWindow("/#/review");
+      if (open) return open.navigate("/review").then((w) => (w ?? open).focus());
+      return self.clients.openWindow("/review");
     }),
   );
 });

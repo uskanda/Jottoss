@@ -15,7 +15,7 @@ Jottossは、続けることを最優先にした個人用のToDoアプリであ
 | 項目 | 内容 |
 | --- | --- |
 | バックエンド | Cloudflare Workers + D1 |
-| クライアント | Web（PWA）を先行し、Androidは後続とする |
+| クライアント | Web（PWA）を先行し、Androidは後続とする。PWA は Next.js・shadcn/ui で作り、静的に書き出して Worker から配る |
 | CLI | `jt`（REST APIを呼ぶ） |
 | 認証 | Cloudflare Access。CLIと外部エージェントは Access の Service Token を使う |
 
@@ -48,17 +48,20 @@ Node 24 と pnpm を使う。
 ```sh
 pnpm install
 make verify   # 型検査と、ローカルのD1にマイグレーションを当てたテスト
-make dev      # ローカルのD1を用意し、認証を切って wrangler dev を起動する
+make dev      # PWA を書き出し、ローカルのD1を用意し、認証を切って wrangler dev を起動する
+make web-dev  # 画面を直しながら見る。make dev を動かしたまま別の端末で使う（http://localhost:3000）
 ```
 
 `make dev` の後、`http://localhost:8787` で PWA と API が開く。
+`make verify` は、型検査・ESLint・PWA の書き出し・テストの順に動く。
 寝かせ処理は、別の端末から `curl "http://localhost:8787/__scheduled?cron=0+18+*+*+*"` で動かせる。
 週次レビューの通知は `cron=0+11+*+*+SUN` で動く。
 
 | 場所 | 中身 |
 | --- | --- |
 | `src/` | Worker（Hono の REST API と Cron の寝かせ処理）。`src/domain/` に状態遷移表と日付の計算を置く |
-| `public/` | PWA。同じ Worker が Workers Static Assets として配る |
+| `web/` | PWA（Next.js・shadcn/ui）。`make web` で `web/out` に書き出し、同じ Worker が Workers Static Assets として配る。作るときの決まりは[デザイン規約](docs/design-system.md)にある |
+| `.claude/skills/ui-ux-pro-max/` | 画面の設計の相談に使う UI/UX Pro Max skill（MIT ライセンス） |
 | `migrations/` | D1 のスキーマ |
 | `cli/jt.ts` | CLI |
 | `test/` | API を通したテスト |
@@ -175,7 +178,7 @@ Google 側の操作は本人が行う。
    iPhone と iPad では、先に PWA をホーム画面に追加しておく必要がある。
 
 曜日と時刻は、`wrangler.toml` の `crons` の2つ目（`0 11 * * SUN`、UTC で書く）を書き換えて `make deploy` すれば変わる。
-画面の「日曜20時」の文言は `public/app.js` の `PUSH_ON` にある。
+画面の「日曜20時」の文言は `web/src/features/review.tsx` の `PUSH_NOTE` にある。
 
 ### 本番を一から用意する手順
 

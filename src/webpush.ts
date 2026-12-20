@@ -2,7 +2,7 @@ import type { Pusher } from "./notify";
 
 // Web Push を、ライブラリを使わずに送る。本文は付けない。
 // 本文が無ければ暗号化（RFC 8291）が要らず、VAPID の署名（RFC 8292）だけで済む。
-// 通知の文言は Service Worker（public/sw.js）が持つ。
+// 通知の文言は Service Worker（web/public/sw.js）が持つ。
 
 const TTL_SECONDS = 24 * 60 * 60;
 const JWT_LIFETIME_SECONDS = 12 * 60 * 60;

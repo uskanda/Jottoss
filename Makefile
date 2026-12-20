@@ -1,17 +1,29 @@
-.PHONY: verify typecheck test dev deploy
+.PHONY: verify typecheck lint test web dev web-dev deploy
 
-verify: typecheck test
+verify: typecheck lint web test
 
 typecheck:
 	./node_modules/.bin/tsc -p .
 	./node_modules/.bin/tsc -p cli
+	cd web && ./node_modules/.bin/tsc --noEmit
 
-test:
+lint:
+	cd web && ./node_modules/.bin/eslint .
+
+# PWA を web/out に書き出す。Worker はこれを静的ファイルとして配る。
+web:
+	cd web && NEXT_TELEMETRY_DISABLED=1 ./node_modules/.bin/next build
+
+test: web
 	./node_modules/.bin/vitest run
 
-dev:
+dev: web
 	./node_modules/.bin/wrangler d1 migrations apply jottoss --local
 	./node_modules/.bin/wrangler dev --local --var AUTH_MODE:off --var TAG_SUGGESTIONS:off --test-scheduled
+
+# 画面を直しながら見るとき。make dev を別の端末で動かしたまま使う。/api は 8787 に送る。
+web-dev:
+	cd web && NEXT_TELEMETRY_DISABLED=1 API_ORIGIN=http://localhost:8787 ./node_modules/.bin/next dev
 
 deploy: verify
 	./node_modules/.bin/wrangler d1 migrations apply jottoss --remote
