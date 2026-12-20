@@ -1,6 +1,8 @@
 import { createApp } from "./app";
 import type { Calendar } from "./calendar";
-import { runDaily } from "./daily";
+import { DAILY_CRON, runDaily } from "./daily";
+import { runWeeklyPush } from "./notify";
+import { webPusher } from "./webpush";
 import { googleCalendar, googleConfig } from "./google";
 import { DEFAULT_MODEL, workersAiSuggester } from "./suggest";
 
@@ -16,6 +18,11 @@ function calendarFor(env: Env): Calendar | null {
   return cached.calendar;
 }
 
+// 鍵がなければ通知しない。
+function pusherFor(env: Env) {
+  return env.VAPID_KEY ? webPusher(env.VAPID_KEY, env.PUSH_SUBJECT || "https://jottoss.uskan.dev") : null;
+}
+
 const app = createApp({
   now: () => new Date(),
   random: Math.random,
@@ -28,6 +35,9 @@ const app = createApp({
 export default {
   fetch: app.fetch,
   async scheduled(controller, env, ctx) {
-    ctx.waitUntil(runDaily(env, new Date(controller.scheduledTime), calendarFor(env)));
+    const now = new Date(controller.scheduledTime);
+    // 毎日の処理のほかに Cron は1つだけあり、週次レビューの通知に使う（wrangler.toml）。
+    if (controller.cron === DAILY_CRON) ctx.waitUntil(runDaily(env, now, calendarFor(env)));
+    else ctx.waitUntil(runWeeklyPush(env, now, pusherFor(env)));
   },
 } satisfies ExportedHandler<Env>;

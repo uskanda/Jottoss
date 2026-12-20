@@ -47,7 +47,7 @@ MVPは「投入・寝かせ・週次レビュー」の3つが回ることを完�
 | オフライン投入 | 通信できないときに入れたタスクを端末に置き、つながったら送る | フェーズ2（実装済み） |
 | LLM提案 | プロジェクト・タグ・期限の候補を提案し、ワンタップ承認 | フェーズ2（タグは実装済み。プロジェクトと期限の提案は未着手） |
 | Googleカレンダー連携 | ハード期限のあるタスクのみカレンダーへ同期 | フェーズ2（実装済み。本番の設定はまだ） |
-| 週次レビューの通知 | PWAプッシュで通知する。MVPでは通知しない | フェーズ2 |
+| 週次レビューの通知 | PWAプッシュで通知する。MVPでは通知しない | フェーズ2（実装済み。本番の設定はまだ） |
 | Androidアプリ | PWAで不足が出た場合にネイティブ化を検討 | フェーズ3 |
 | MCPサーバー | API/CLIで足りない場合のみ | 任意 |
 
@@ -108,6 +108,12 @@ APIは次の表にある遷移だけを受け付け、それ以外を拒否す�
 - 選ばなかったタスクはそのまま残り、28日後以降の候補になる。スキップしても罰はない。
 - 捨てた件数は成果として表示する。
 - MVPではアプリから通知しない。本人がGoogleカレンダーに毎週の予定を1件入れておく。
+- フェーズ2で PWA のプッシュ通知を足した。日曜 20:00（Asia/Tokyo）に Cron が動き、今週見直すものがあるときだけ通知する。
+  - 見直すものがあるとは、今週の対象をまだ選んでいなければ候補があること、選んだ後なら仕分けていないタスクが残っていることを言う。通知の時点では対象を選ばない。
+  - 見直すものが無い週は通知しない。責めない通知にするためである。
+  - 通知は本文を持たない Web Push で、VAPID（RFC 8292）で署名する。本文が無いので暗号化は要らない。文言は Service Worker が持つ。
+  - 登録は端末ごとに `push_subscription` に置く。プッシュサービスが 404 か 410 を返した登録は消す。
+  - 時刻は `wrangler.toml` の Cron の式で決める。
 
 ## データモデル
 
@@ -122,6 +128,7 @@ MVPでは D1（SQLite）上に task と task_event の2テーブルだけを置�
 | tag | id, name | フェーズ2。名前は一意 |
 | task_tag | task_id, tag_id, state, source | フェーズ2。state = suggested / confirmed、source = user / llm |
 | project_tag | project_id, tag_id, state, source | フェーズ2。task_tag と同じ構造 |
+| push_subscription | endpoint, p256dh, auth, created_at | フェーズ2。週次レビューの通知を受け取る端末 |
 | calendar_link | task_id, google_event_id, fingerprint, synced_at | フェーズ2。fingerprint は最後に書いた見出しと日付 |
 
 期限は日付だけ（YYYY-MM-DD）で持ち、Asia/Tokyo の日付として扱う。
@@ -218,7 +225,7 @@ flowchart LR
   agent["Claude / スクリプト"] -->|Service Token| api
   subgraph cf["Cloudflare"]
     api["Workers (REST API)"] --> d1[("D1")]
-    cron["Cron Trigger"] -->|毎日: 寝かせ処理| api
+    cron["Cron Trigger"] -->|毎日: 寝かせ処理 / 日曜: レビューの通知| api
   end
   api -.->|フェーズ2| llm["LLM"]
   api -.->|フェーズ2| gcal["Googleカレンダー"]
@@ -255,6 +262,9 @@ Service Token を通すポリシーは、アクションを Service Auth にす�
 | PATCH | `/api/tasks/{id}` | 状態・期限の変更。状態遷移表に無い遷移は拒否する |
 | GET | `/api/review` | 今週のレビュー対象3〜5件 |
 | POST | `/api/review/{id}` | keep / someday / drop の仕分け |
+| GET | `/api/push/key` | 通知の購読に使う公開鍵。鍵を設定していなければ 503 |
+| POST | `/api/push/subscriptions` | 端末の購読（`PushSubscription.toJSON()`）を登録する |
+| DELETE | `/api/push/subscriptions` | `{"endpoint": ...}` の登録を外す |
 | POST | `/api/calendar/sync` | ハード期限のあるタスクをすべてGoogleカレンダーと突き合わせる。連携していなければ 503 |
 
 ### プロジェクトとタグのエンドポイント
@@ -349,7 +359,7 @@ LLMは「整理を後回しにする」ための補助で、勝手に確定は�
    - Cronによる寝かせ、週次レビュー画面
 2. **フェーズ2**: プロジェクトとタグ、LLMによるプロジェクト/タグ/期限提案、Googleカレンダー同期、週次レビューのプッシュ通知、PWAのオフライン投入。
    - 前半（実装済み）: プロジェクトとタグ、PWAでのタスクの編集、PWAのオフライン投入。決定は [plans/phase2-projects-tags/decisions.md](../plans/phase2-projects-tags/decisions.md) にある。
-   - 後半: LLM提案（タグは実装済み）、Googleカレンダー同期（実装済み）、プッシュ通知。
+   - 後半: LLM提案（タグは実装済み）、Googleカレンダー同期（実装済み）、プッシュ通知（実装済み）。
 3. **フェーズ3**: Androidアプリ（必要なら）、共有インテントからの投入、必要に応じてMCPサーバー。
 
 各フェーズの終わりに「実際に使って続いたか」を振り返り、次に作るものを決め直す。

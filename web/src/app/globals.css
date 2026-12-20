@@ -1,0 +1,121 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+@custom-variant dark (@media (prefers-color-scheme: dark));
+
+/*
+ * 色・角丸・寸法の値はここだけに置く。部品は bg-primary のような意味の名前で使う。
+ * 決め方と使い分けは docs/design-system.md に書く。
+ */
+:root {
+  --background: #f6f4ef;
+  --foreground: #2b2a27;
+  --card: #fffdf8;
+  --card-foreground: #2b2a27;
+  --popover: #fffdf8;
+  --popover-foreground: #2b2a27;
+  --primary: #476b5a;
+  --primary-foreground: #ffffff;
+  --secondary: #ece8df;
+  --secondary-foreground: #2b2a27;
+  --muted: #ece8df;
+  --muted-foreground: #6b675f;
+  --accent: #e3ece6;
+  --accent-foreground: #2b2a27;
+  --destructive: #9a3b2f;
+  --destructive-foreground: #ffffff;
+  --border: #e2ddd2;
+  --input: #8f897e;
+  --ring: #476b5a;
+  --brand: #f2583e;
+  --radius: 0.75rem;
+  --tap: 2.75rem;
+  --bottom-nav: 4rem;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #1c1b19;
+    --foreground: #ebe7df;
+    --card: #262522;
+    --card-foreground: #ebe7df;
+    --popover: #262522;
+    --popover-foreground: #ebe7df;
+    --primary: #8db4a0;
+    --primary-foreground: #14201a;
+    --secondary: #33312d;
+    --secondary-foreground: #ebe7df;
+    --muted: #33312d;
+    --muted-foreground: #a59f94;
+    --accent: #2c3a33;
+    --accent-foreground: #ebe7df;
+    --destructive: #e59a8c;
+    --destructive-foreground: #1c1b19;
+    --border: #3a3833;
+    --input: #8a8478;
+    --ring: #8db4a0;
+  }
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-brand: var(--brand);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --spacing-tap: var(--tap);
+  --spacing-bottom-nav: var(--bottom-nav);
+  --font-sans: "Hiragino Sans", "Noto Sans JP", system-ui, sans-serif;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  html {
+    color-scheme: light dark;
+    -webkit-text-size-adjust: 100%;
+  }
+  body {
+    @apply bg-background text-foreground font-sans antialiased;
+    line-height: 1.7;
+  }
+  :focus-visible {
+    outline: 3px solid var(--ring);
+    outline-offset: 2px;
+  }
+  button:not(:disabled),
+  [role="button"]:not(:disabled),
+  a {
+    cursor: pointer;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

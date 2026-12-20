@@ -15,7 +15,7 @@ Jottossは、続けることを最優先にした個人用のToDoアプリであ
 | 項目 | 内容 |
 | --- | --- |
 | バックエンド | Cloudflare Workers + D1 |
-| クライアント | Web（PWA）を先行し、Androidは後続とする |
+| クライアント | Web（PWA）を先行し、Androidは後続とする。PWA は Next.js・shadcn/ui で作り、静的に書き出して Worker から配る |
 | CLI | `jt`（REST APIを呼ぶ） |
 | 認証 | Cloudflare Access。CLIと外部エージェントは Access の Service Token を使う |
 
@@ -37,7 +37,8 @@ Jottossは、続けることを最優先にした個人用のToDoアプリであ
 | アプリアイコン（採用案） | PWA に組み込んだ |
 | Googleカレンダー同期（ハード期限を専用カレンダーへ片方向に流す） | 本番で動いている |
 | Claude 用の MCP サーバー（`/mcp`） | 実装した。本番にはまだ出していない |
-| プロジェクトと期限の提案、プッシュ通知 | まだ |
+| 週次レビューのプッシュ通知（日曜20時、見直すものがある週だけ） | 実装した。本番ではまだ設定していない |
+| プロジェクトと期限の提案 | まだ |
 
 決定の一覧は [plans/phase2-projects-tags/decisions.md](plans/phase2-projects-tags/decisions.md) にある。
 
@@ -48,16 +49,20 @@ Node 24 と pnpm を使う。
 ```sh
 pnpm install
 make verify   # 型検査と、ローカルのD1にマイグレーションを当てたテスト
-make dev      # ローカルのD1を用意し、認証を切って wrangler dev を起動する
+make dev      # PWA を書き出し、ローカルのD1を用意し、認証を切って wrangler dev を起動する
+make web-dev  # 画面を直しながら見る。make dev を動かしたまま別の端末で使う（http://localhost:3000）
 ```
 
 `make dev` の後、`http://localhost:8787` で PWA と API が開く。
+`make verify` は、型検査・ESLint・PWA の書き出し・テストの順に動く。
 寝かせ処理は、別の端末から `curl "http://localhost:8787/__scheduled?cron=0+18+*+*+*"` で動かせる。
+週次レビューの通知は `cron=0+11+*+*+SUN` で動く。
 
 | 場所 | 中身 |
 | --- | --- |
 | `src/` | Worker（Hono の REST API と Cron の寝かせ処理）。`src/domain/` に状態遷移表と日付の計算を置く |
-| `public/` | PWA。同じ Worker が Workers Static Assets として配る |
+| `web/` | PWA（Next.js・shadcn/ui）。`make web` で `web/out` に書き出し、同じ Worker が Workers Static Assets として配る。作るときの決まりは[デザイン規約](docs/design-system.md)にある |
+| `.claude/skills/ui-ux-pro-max/` | 画面の設計の相談に使う UI/UX Pro Max skill（MIT ライセンス） |
 | `migrations/` | D1 のスキーマ |
 | `src/mcp.ts` | MCP サーバーのツール。REST API を同じ Worker の中で呼ぶ |
 | `cli/jt.ts` | CLI |
@@ -81,6 +86,13 @@ Googleカレンダー同期の値は、`wrangler.toml` ではなく Worker の S
 | `GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET` | Google Cloud の OAuth クライアント（デスクトップ アプリ） |
 | `GOOGLE_REFRESH_TOKEN` | 本人が同意して得たリフレッシュトークン |
 | `GOOGLE_CALENDAR_ID` | 書き込む専用カレンダーの id |
+
+週次レビューの通知の鍵も Secret に置く。
+
+| 名前 | 意味 |
+| --- | --- |
+| `VAPID_KEY` | Web Push の署名に使う P-256 の秘密鍵（JWK）。無ければ通知しない |
+| `PUSH_SUBJECT` | `wrangler.toml` の `[vars]`。プッシュサービスに伝える連絡先 |
 
 ### CLI
 
@@ -182,6 +194,19 @@ Google 側の操作は本人が行う。
 以後は、タスクを変えるたびにすぐ反映し、毎日の Cron でも取りこぼしを拾う。
 同期が止まったときは、`npx wrangler tail jottoss` に出る `カレンダーの同期に失敗した` の行で原因を見る。
 `invalid_grant` なら、リフレッシュトークンが切れたか取り消されている。手順4をやり直す。
+
+### 週次レビューの通知を設定する
+
+日曜 20:00（Asia/Tokyo）に、今週見直すものがあるときだけ、登録した端末へ通知する。見直すものが無い週は通知しない。
+通知を押すとレビューの画面が開く。
+
+1. `npx wrangler whoami` で本番のアカウントにログインしていることを確かめてから、`node cli/push-setup.ts` を実行する。鍵を作って `VAPID_KEY` に置く。
+2. `make deploy` で、`migrations/0004` を当てて Worker を出す。
+3. 通知を受け取りたい端末で PWA を開き、レビューの画面の下にある「日曜20時に通知を受け取る」を押して、通知を許可する。
+   iPhone と iPad では、先に PWA をホーム画面に追加しておく必要がある。
+
+曜日と時刻は、`wrangler.toml` の `crons` の2つ目（`0 11 * * SUN`、UTC で書く）を書き換えて `make deploy` すれば変わる。
+画面の「日曜20時」の文言は `web/src/features/review.tsx` の `PUSH_NOTE` にある。
 
 ### 本番を一から用意する手順
 
