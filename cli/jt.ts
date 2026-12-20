@@ -38,6 +38,7 @@ const USAGE = `使い方:
   jt suggest <id> --tag 名前...  タグを提案する（承認待ちの提案を置き換える。エージェント向け）
   jt accept <id> [タグ]...       提案を承認する（タグを書かなければ全部）
   jt dismiss <id> [タグ]...      提案を断る（タグを書かなければ全部）
+  jt calendar sync     ハード期限のあるタスクをすべてGoogleカレンダーと突き合わせる
 
 設定: ~/.config/jottoss/config.json に {"url": "...", "clientId": "...", "clientSecret": "..."} を置く。
 環境変数 JOTTOSS_CONFIG で設定ファイルの場所を変えられる。`;
@@ -329,6 +330,12 @@ async function review(config: Config) {
   console.log(`\n今週捨てた: ${dropped}件`);
 }
 
+async function calendar(config: Config, args: string[]) {
+  if (args[0] !== "sync") throw new CliError("使い方: jt calendar sync");
+  const { written, failed } = await api<{ written: number; failed: number }>(config, "POST", "/api/calendar/sync");
+  console.log(`カレンダーに書いた: ${written}件${failed > 0 ? `、失敗: ${failed}件（毎日の処理で取り直す）` : ""}`);
+}
+
 async function main(argv: string[]) {
   const [command, ...args] = argv;
   if (!command || command === "help" || command === "--help") {
@@ -347,6 +354,7 @@ async function main(argv: string[]) {
     suggest,
     accept: (config, args) => resolveSuggestions(config, args, "accept"),
     dismiss: (config, args) => resolveSuggestions(config, args, "dismiss"),
+    calendar,
   };
   const run = commands[command];
   if (!run) throw new CliError(`知らないコマンド: ${command}\n\n${USAGE}`);

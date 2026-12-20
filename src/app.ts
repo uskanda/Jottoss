@@ -1,9 +1,10 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { accessAuth, type AccessKeys } from "./auth";
 import { isTaskStatus, type TaskFields } from "./domain/task";
 import { isReviewAction } from "./domain/review";
 import { createProject, getProject, isProjectStatus, listProjects, updateProject, type ProjectChange } from "./projects";
 import { listTags } from "./tags";
+import { syncAll, syncTask, type Calendar } from "./calendar";
 import { suggestForNewTask, type Suggester } from "./suggest";
 import { sortTask, weeklyReview } from "./review";
 import {
@@ -25,11 +26,19 @@ export type Deps = {
   accessKeys?: AccessKeys;
   /** 投入したタスクにタグを提案するもの。null なら提案しない。 */
   suggester: (env: Env) => Suggester | null;
+  /** ハード期限を書き込むカレンダー。null なら同期しない。 */
+  calendar: (env: Env) => Calendar | null;
 };
 
 export function createApp(deps: Deps) {
   const app = new Hono<{ Bindings: Env }>();
   app.use("/api/*", accessAuth(deps.accessKeys));
+
+  /** タスクを書き換えた後、応答を返してからカレンダーに反映する。 */
+  const syncLater = (c: Context<{ Bindings: Env }>, taskId: string) => {
+    const calendar = deps.calendar(c.env);
+    if (calendar) c.executionCtx.waitUntil(syncTask(c.env.DB, calendar, taskId, deps.now()));
+  };
 
   app.post("/api/tasks", async (c) => {
     const parsed = parseNewTask(await readJson(c.req.raw));
@@ -43,6 +52,7 @@ export function createApp(deps: Deps) {
     // 本人がタグを付けて入れたものは、整理が済んでいるので提案しない。
     const suggester = parsed.tags.length === 0 ? deps.suggester(c.env) : null;
     if (suggester) c.executionCtx.waitUntil(suggestForNewTask(c.env.DB, suggester, task, now));
+    if (task.hard_due) syncLater(c, task.id);
     return c.json({ task }, 201);
   });
 
@@ -70,6 +80,7 @@ export function createApp(deps: Deps) {
     if (await missingProject(c.env.DB, change.fields.project_id)) return c.json({ error: NO_PROJECT }, 400);
     const updated = await updateTask(c.env.DB, task, change, "user", deps.now());
     if (!updated) return c.json({ error: `${task.status} から ${change.status} へは変えられない` }, 409);
+    syncLater(c, task.id);
     return c.json({ task: updated });
   });
 
@@ -128,7 +139,15 @@ export function createApp(deps: Deps) {
     if (!task) return c.json({ error: NO_TASK }, 404);
     const sorted = await sortTask(c.env.DB, task, action, deps.now());
     if (!sorted) return c.json({ error: `${task.status} のタスクは仕分けられない` }, 409);
+    syncLater(c, task.id);
     return c.json(sorted);
+  });
+
+  // 期限のあるタスクをすべてカレンダーと突き合わせる。連携を設定した直後に、それまでのタスクを載せるのに使う。
+  app.post("/api/calendar/sync", async (c) => {
+    const calendar = deps.calendar(c.env);
+    if (!calendar) return c.json({ error: "Googleカレンダーの連携を設定していない" }, 503);
+    return c.json(await syncAll(c.env.DB, calendar, deps.now()));
   });
 
   return app;
