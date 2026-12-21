@@ -99,3 +99,33 @@ it("仕分けたタスクはその週のレビューで仕分け済みになる"
   );
   expect(reviewed).toEqual({ いつかのまま: true, まだ選ばない: false });
 });
+
+it("見直すものがあるかを尋ねても、今週の対象は選ばれない", async () => {
+  const jt = jottoss("2026-11-25T01:00:00Z");
+  const pending = async () => (await jt.call("GET", "/api/review/pending")).body;
+  await jt.add("A");
+  expect(await pending()).toEqual({ pending: false });
+  await runCron("2026-12-01T18:00:00Z"); // A が寝かせになる
+  jt.setNow("2026-12-03T01:00:00Z");
+  await jt.add("B");
+
+  jt.setNow("2026-12-07T01:00:00Z"); // 月曜。端末の「今やる」が尋ねる
+  expect(await pending()).toEqual({ pending: true });
+
+  await runCron("2026-12-10T18:00:00Z"); // 同じ週に B も寝かせになる
+  jt.setNow("2026-12-11T01:00:00Z"); // 本人がレビューを開く
+  expect(await reviewTitles(jt)).toEqual(["A", "B"]);
+});
+
+it("今週の対象をすべて仕分けたら、見直すものは無い", async () => {
+  const jt = jottoss("2026-11-25T01:00:00Z");
+  const id = (await jt.add("A")).body.task.id;
+  await runCron("2026-12-01T18:00:00Z");
+  jt.setNow("2026-12-07T01:00:00Z");
+  await jt.review();
+  expect((await jt.call("GET", "/api/review/pending")).body).toEqual({ pending: true });
+
+  await jt.sort(id, "drop");
+
+  expect((await jt.call("GET", "/api/review/pending")).body).toEqual({ pending: false });
+});

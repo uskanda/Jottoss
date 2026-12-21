@@ -102,10 +102,14 @@ it("実体を送らなかった添付は、端末にだけあるものとして�
   expect((await q.download("big")).status).toBe(404);
 });
 
-it("添付は画像とPDFだけを、25MBまで受け付ける", async () => {
+it("添付は画像・PDF・MP4の動画だけを、25MBまで受け付ける", async () => {
   const q = quik("2026-12-17T01:00:00Z");
   expect(await q.upload("a1", "m1", "pdf", "application/pdf", "資料.pdf")).toBe(200);
   expect(await q.download("a1")).toMatchObject({ status: 200, text: "pdf", type: "application/pdf" });
+
+  // 端末は X のポストの動画を MP4 で取り込み、ほかの添付と同じように送る。
+  expect(await q.upload("m1-x-7_1", "m1", "mp4", "video/mp4", "clip.mp4")).toBe(200);
+  expect(await q.download("m1-x-7_1")).toMatchObject({ status: 200, text: "mp4", type: "video/mp4" });
 
   expect(await q.upload("a2", "m1", "mp3", "audio/mpeg", "a.mp3")).toBe(400);
   expect(await q.upload("a3", "m1", new Uint8Array(25 * 1024 * 1024 + 1))).toBe(413);
