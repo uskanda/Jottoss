@@ -15,7 +15,7 @@ Jottossは、続けることを最優先にした個人用のToDoアプリであ
 | 項目 | 内容 |
 | --- | --- |
 | バックエンド | Cloudflare Workers + D1 |
-| クライアント | Web（PWA）を先行し、Androidは後続とする。PWA は Next.js・shadcn/ui で作り、静的に書き出して Worker から配る |
+| クライアント | Web（PWA）と Android。PWA は Next.js・shadcn/ui で作り、静的に書き出して Worker から配る。Android は Quik（スマホのクイックメモ）のアプリを土台にする |
 | CLI | `jt`（REST APIを呼ぶ） |
 | 認証 | Cloudflare Access。CLIと外部エージェントは Access の Service Token を使う |
 
@@ -42,6 +42,18 @@ Jottossは、続けることを最優先にした個人用のToDoアプリであ
 
 決定の一覧は [plans/phase2-projects-tags/decisions.md](plans/phase2-projects-tags/decisions.md) にある。
 
+フェーズ3では、Quik（スマホのクイックメモ）のメモを Jottoss に入れ、メモとタスクを1か所にまとめる。
+段階1（サーバー）を実装した。本番にはまだ出していない。決定は [plans/phase3-memos/decisions.md](plans/phase3-memos/decisions.md) にある。
+
+| 機能 | 状態 |
+| --- | --- |
+| メモ（Inbox）の保存と、Quik のアプリとの同期（`/api/sync`、添付は R2） | 実装した。本番にはまだ出していない |
+| X のポストの読み取り（FxTwitter） | 実装した |
+| 「ToDoにする」（メモから、元のメモを指すタスクを作る） | 実装した（API・MCP） |
+| メモとタスクの横断の検索 | 実装した（API・MCP） |
+| Android のアプリ（Quik を土台に、名前を Jottoss にする） | 段階2。まだ |
+| PWA へのメモの画面の取り込み | 段階3。まだ |
+
 ## 開発
 
 Node 24 と pnpm を使う。
@@ -65,6 +77,8 @@ make web-dev  # 画面を直しながら見る。make dev を動かしたまま�
 | `.claude/skills/ui-ux-pro-max/` | 画面の設計の相談に使う UI/UX Pro Max skill（MIT ライセンス） |
 | `migrations/` | D1 のスキーマ |
 | `src/mcp.ts` | MCP サーバーのツール。REST API を同じ Worker の中で呼ぶ |
+| `src/memos.ts`、`src/memo-routes.ts` | メモ（Inbox）の保存と API。Quik のサーバーから引き継いだ。型は `src/memo-contract.ts` |
+| `src/xpost.ts` | X のポストを FxTwitter で読む |
 | `cli/jt.ts` | CLI |
 | `test/` | API を通したテスト |
 
@@ -127,6 +141,9 @@ alias jt="node ~/Apps/jottoss/cli/jt.ts"
 | `jt accept <id> [タグ]...`、`jt dismiss <id> [タグ]...` | 提案を承認する・断る。タグを書かなければ全部 |
 | `jt ls --suggested` | 承認待ちの提案があるタスク |
 | `jt calendar sync` | ハード期限のあるタスクをすべてGoogleカレンダーと突き合わせる |
+| `jt memo [--archive\|--all]` | メモの一覧。既定は Inbox |
+| `jt memo add <本文>`、`jt memo find <語>` | メモを書く・アーカイブも含めて探す |
+| `jt memo task <id> [--title 文]` | メモからタスクを作る。メモは残り、同じメモからは1つだけ |
 
 プロジェクトは名前の一部でも指定できる。`jt help` で使い方を表示する。
 
@@ -134,6 +151,7 @@ alias jt="node ~/Apps/jottoss/cli/jt.ts"
 
 同じ Worker が `https://jottoss.uskan.dev/mcp` で MCP サーバー（Streamable HTTP）を出す。
 Claude はここから、タスクの一覧・検索・投入・編集・完了、プロジェクトとタグ、タグの提案、週次レビューの仕分けを行える。
+メモ（Inbox）の一覧・取得・投入・本文の編集・タスクにする（ToDoにする）と、メモとタスクの横断の検索も行える。メモの削除は置いていない。
 タグの提案の承認と却下は本人の操作なので、ツールには入れていない。
 ツールは REST API を呼ぶだけなので、検証・カレンダーへの反映・タグの提案は API と同じに動く。
 入口は API と同じく Cloudflare Access が守り、Worker も Access の JWT を確かめる。
@@ -171,6 +189,19 @@ Claude のアプリ（Web・デスクトップ・モバイル）のカスタム�
 何も出なければ、Worker が古いか、`TAG_SUGGESTIONS` が `off` になっている。
 
 Workers AI は、Worker と同じアカウントで使える。API キーや Secret の追加は要らない。
+
+### メモ（Inbox）を本番に出し、Quik のアプリをつなぐ
+
+1. `npx wrangler whoami` で本番のアカウントにログインしていることを確かめてから、添付の置き場所を作る。
+   ```sh
+   npx wrangler r2 bucket create jottoss-attachments
+   ```
+2. 「本番に出す」の手順で `make deploy` する。`migrations/0005` が当たり、メモの表とタスクの `source_memo_id` が増える。
+3. スマホ用の Service Token を Zero Trust で発行し、Jottoss の Access のアプリの Service Auth のポリシーに足す。
+   CLI と別のトークンにしておくと、スマホを無くしたときにそれだけを失効できる。
+4. Quik のアプリの設定 > 同期で、サーバーの URL を `https://jottoss.uskan.dev` に、Service Token をスマホ用のものに替える。
+5. 同じ設定画面の「保持期間」を365日にする。今のアプリは、保持期間を過ぎたアーカイブのメモを消すと、その削除をサーバーへ送るためである（段階2で直す）。
+6. 「今すぐ同期」の後、`jt memo` か Claude の `list_memos` で、スマホのメモが見えることを確かめる。
 
 ### Googleカレンダー同期を設定する
 

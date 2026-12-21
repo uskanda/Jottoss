@@ -1,6 +1,7 @@
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { expect, it } from "vitest";
 import { jottoss, runCron, titles } from "./helpers";
+import { delivery, deviceMemo } from "./memo-helpers";
 
 type App = ReturnType<typeof jottoss>;
 type Json = Record<string, any>;
@@ -31,13 +32,19 @@ it.each(["legacy", "modern"] as const)("Claude は MCP（%s）でタスクを入
   const tools = (await client.listTools()).tools.map((t) => t.name).sort();
   expect(tools).toEqual(
     [
+      "add_memo",
       "add_project",
       "add_task",
+      "edit_memo",
+      "get_memo",
       "get_task",
       "get_weekly_review",
+      "list_memos",
       "list_projects",
       "list_tags",
       "list_tasks",
+      "memo_to_task",
+      "search",
       "sort_review_task",
       "suggest_tags",
       "update_task",
@@ -128,4 +135,42 @@ it("MCP の入口も Access の認証を通らなければ開けない", async (
   await expect(connect(jt)).rejects.toThrow();
   const res = await jt.fetch("https://jottoss.test/mcp", { method: "POST", body: "{}", headers: { "content-type": "application/json" } });
   expect(res.status).toBe(401);
+});
+
+it("Claude は MCP でメモを入れ、探し、直し、タスクにできる", async () => {
+  const jt = jottoss("2026-12-21T01:00:00Z");
+  const { call } = await connect(jt);
+  await jt.call("POST", "/api/sync", {
+    cursor: 0,
+    changes: [
+      deviceMemo("phone-1", { body: "チェーンオイルの銘柄", sourceApp: "com.android.chrome" }),
+      deviceMemo("phone-2", { body: "送った記事", createdAt: 2000, deliveries: [delivery("d1", "SENT", { sentAt: 2000 })] }),
+    ],
+  });
+
+  const added = await call("add_memo", { body: "自転車のチェーンを清掃する\n日曜にやる" });
+  expect(added.data.memo).toMatchObject({ source_app: "Claude", entry_point: "WEB", archived_at: null });
+  const id: string = added.data.memo.id;
+
+  const listed = await call("list_memos");
+  expect(listed.data.memos.map((m: Json) => m.body)).toEqual(["自転車のチェーンを清掃する\n日曜にやる", "送った記事", "チェーンオイルの銘柄"]);
+  expect(listed.data.memos[1].deliveries).toEqual([{ destination: "ノート", status: "SENT", last_error: null }]);
+
+  // 末尾6文字で指定できる。
+  const edited = await call("edit_memo", { id: id.slice(-6), body: "自転車のチェーンを清掃する\n土曜にやる" });
+  expect(edited.data.memo.body).toBe("自転車のチェーンを清掃する\n土曜にやる");
+  expect((await call("edit_memo", { id: "phone-2", body: "直す" })).text).toBe("送信を始めたメモは変えられない");
+
+  const task = await call("memo_to_task", { id });
+  expect(task.data).toMatchObject({ created: true, task: { title: "自転車のチェーンを清掃する", source_memo_id: id } });
+
+  const found = await call("search", { query: "チェーン" });
+  expect(found.data.memos.map((m: Json) => m.id).sort()).toEqual([id, "phone-1"].sort());
+  expect(found.data.tasks.map((t: Json) => t.title)).toEqual(["自転車のチェーンを清掃する"]);
+
+  expect((await call("get_memo", { id: "nothing" })).isError).toBe(true);
+
+  // Claude が入れたメモは、端末の同期にも出る。
+  const synced = await jt.call("POST", "/api/sync", { cursor: 0, changes: [] });
+  expect(synced.body.changes.map((m: Json) => m.id)).toContain(id);
 });

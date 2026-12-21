@@ -18,6 +18,7 @@ type Task = {
 };
 type Project = { id: string; name: string; status: string; tags: string[]; active_count: number };
 type ReviewTask = Task & { reviewed: boolean };
+type Memo = { id: string; body: string; createdAt: number; archivedAt: number | null; sourceApp: string | null; attachments: unknown[] };
 
 const USAGE = `使い方:
   jt add <タイトル> [--due 日付] [--soft 日付] [--project 名前] [--tag 名前]...
@@ -41,6 +42,10 @@ const USAGE = `使い方:
   jt accept <id> [タグ]...       提案を承認する（タグを書かなければ全部）
   jt dismiss <id> [タグ]...      提案を断る（タグを書かなければ全部）
   jt calendar sync     ハード期限のあるタスクをすべてGoogleカレンダーと突き合わせる
+  jt memo [--archive|--all]      メモの一覧（既定は Inbox）
+  jt memo add <本文>             メモを書く
+  jt memo find <語>              アーカイブも含めて本文で探す
+  jt memo task <id> [--title 文] メモからタスクを作る（メモは残る。同じメモからは1つだけ）
 
 設定: ~/.config/jottoss/config.json に {"url": "...", "clientId": "...", "clientSecret": "..."} を置く。
 環境変数 JOTTOSS_CONFIG で設定ファイルの場所を変えられる。`;
@@ -350,6 +355,57 @@ async function calendar(config: Config, args: string[]) {
   console.log(`カレンダーに書いた: ${written}件${failed > 0 ? `、失敗: ${failed}件（毎日の処理で取り直す）` : ""}`);
 }
 
+function memoLine(memo: Memo): string {
+  const date = new Date(memo.createdAt).toLocaleDateString("sv-SE", { timeZone: "Asia/Tokyo" });
+  const body = memo.body.replace(/\s+/g, " ").trim();
+  const parts = [shortId(memo.id), date, body.length > 60 ? `${body.slice(0, 60)}…` : body || "（本文なし）"];
+  if (memo.attachments.length > 0) parts.push(`添付${memo.attachments.length}`);
+  if (memo.archivedAt != null) parts.push("[アーカイブ]");
+  if (memo.sourceApp) parts.push(`from ${memo.sourceApp}`);
+  return parts.join("  ");
+}
+
+async function memo(config: Config, args: string[]) {
+  const [sub, ...rest] = args;
+  if (sub === "add") {
+    const body = rest.join(" ").trim();
+    if (!body) throw new CliError("本文を書く。例: jt memo add 気になった本のメモ");
+    const { memo: created } = await api<{ memo: Memo }>(config, "POST", "/api/memos", { id: crypto.randomUUID(), body, sourceApp: "jt" });
+    console.log(`書きました: ${memoLine(created)}`);
+    return;
+  }
+  if (sub === "find") {
+    const q = rest.join(" ").trim();
+    if (!q) throw new CliError("探す語を書く。例: jt memo find 本");
+    const { memos } = await api<{ memos: Memo[] }>(config, "GET", `/api/memos?view=all&q=${encodeURIComponent(q)}`);
+    console.log(memos.length > 0 ? memos.map(memoLine).join("\n") : `「${q}」を含むメモはありません。`);
+    return;
+  }
+  if (sub === "task") {
+    const title = takeOption(rest, "--title");
+    const target = await resolveMemo(config, rest[0]);
+    const { task, created } = await api<{ task: Task; created: boolean }>(config, "POST", `/api/memos/${target.id}/task`, title ? { title } : {});
+    await loadProjects(config);
+    console.log(`${created ? "タスクにしました" : "このメモからはもう作ってあります"}: ${line(task)}`);
+    return;
+  }
+  const view = sub === "--archive" ? "archive" : sub === "--all" ? "all" : sub === undefined || sub === "ls" ? "inbox" : undefined;
+  if (!view) throw new CliError(`知らないコマンド: memo ${sub}\n\n${USAGE}`);
+  const { memos } = await api<{ memos: Memo[] }>(config, "GET", `/api/memos?view=${view}`);
+  console.log(memos.length > 0 ? memos.map(memoLine).join("\n") : "メモはありません。");
+}
+
+/** 一覧に出る末尾6文字か、完全な id からメモを1つ決める。新しい200件から探す。 */
+async function resolveMemo(config: Config, given: string | undefined): Promise<Memo> {
+  if (!given) throw new CliError("id を指定する");
+  const { memos } = await api<{ memos: Memo[] }>(config, "GET", "/api/memos?view=all&limit=200");
+  const wanted = given.toLowerCase();
+  const matches = memos.filter((m) => m.id.toLowerCase() === wanted || m.id.toLowerCase().endsWith(wanted));
+  if (matches.length === 1) return matches[0]!;
+  if (matches.length === 0) throw new CliError(`id が ${given} のメモは新しい200件に無い`);
+  throw new CliError(`${given} に当てはまるメモが複数ある:\n${matches.map(memoLine).join("\n")}`);
+}
+
 async function main(argv: string[]) {
   const [command, ...args] = argv;
   if (!command || command === "help" || command === "--help") {
@@ -371,6 +427,7 @@ async function main(argv: string[]) {
     accept: (config, args) => resolveSuggestions(config, args, "accept"),
     dismiss: (config, args) => resolveSuggestions(config, args, "dismiss"),
     calendar,
+    memo,
   };
   const run = commands[command];
   if (!run) throw new CliError(`知らないコマンド: ${command}\n\n${USAGE}`);
