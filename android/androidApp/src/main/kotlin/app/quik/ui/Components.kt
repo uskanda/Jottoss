@@ -10,8 +10,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 
 /** A card (docs/android.md): one item of a list. */
@@ -74,5 +78,39 @@ fun StatusChip(
             color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = Tokens.spacingSm, vertical = Tokens.spacingXs),
         )
+    }
+}
+
+/** One quiet sentence about the state of a list: loading, empty, how many. Read out when it changes. */
+@Composable
+fun StatusText(text: String) =
+    Text(
+        text,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(vertical = Tokens.spacingXs).semantics { liveRegion = LiveRegionMode.Polite },
+    )
+
+/**
+ * The server did not do what was asked. Being offline is ordinary and gets a plain card with what still works
+ * ([detail]); anything else is an error the user may have to fix.
+ */
+@Composable
+fun ServerNotice(
+    offline: Boolean,
+    message: String,
+    detail: String?,
+    loading: Boolean,
+    onRetry: () -> Unit,
+) {
+    if (!offline) ErrorBanner(message)
+    Card(onClick = null) {
+        if (offline) Text(message, style = MaterialTheme.typography.bodyMedium)
+        if (detail != null) {
+            Text(detail, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        TextButton(onClick = onRetry, enabled = !loading, modifier = Modifier.heightIn(min = Tokens.minTouch)) {
+            Text(if (loading) "読み込み中…" else "もう一度読む")
+        }
     }
 }

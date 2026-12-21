@@ -145,7 +145,7 @@ class HttpTaskApi(
         body: JsonObject? = null,
         query: Map<String, String> = emptyMap(),
     ): T {
-        val server = settings() ?: throw TaskException(TaskFailure.NOT_CONFIGURED, "サーバーを設定していません。設定の「同期」で設定してください。")
+        val server = settings() ?: throw TaskException(TaskFailure.NOT_CONFIGURED, "サーバーを設定していません。メニューの「同期」で設定してください。")
         val (code, text) =
             try {
                 val response =
@@ -175,7 +175,7 @@ class HttpTaskApi(
         text: String,
     ): TaskException {
         if (code in 300..399 || code == 401 || code == 403) {
-            return TaskException(TaskFailure.AUTH, "認証で拒否されました（HTTP $code）。設定の「同期」でClient IDとClient Secretを確かめてください。")
+            return TaskException(TaskFailure.AUTH, "認証で拒否されました（HTTP $code）。メニューの「同期」でClient IDとClient Secretを確かめてください。")
         }
         val reason =
             runCatching { (TaskJson.parseToJsonElement(text) as? JsonObject)?.get("error") as? JsonPrimitive }

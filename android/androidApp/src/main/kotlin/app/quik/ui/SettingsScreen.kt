@@ -79,9 +79,6 @@ fun SettingsScreen(
 
     SubScreen("設定", nav::back, modifier) {
         Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Tokens.spacingSm)) {
-            ListRow("ルール", "振り分けの条件と転送先", onClick = { nav.go(Screen.Rules) })
-            ListRow("転送先", "Webhook、Todoist、Notion、Google Drive、端末への保存", onClick = { nav.go(Screen.Destinations) })
-
             Text("設定ファイル", style = MaterialTheme.typography.labelLarge)
             Text(
                 "ルールと転送先をJSONで書き出し、別の端末で読み込めます。認証情報は含めません。",
@@ -124,11 +121,7 @@ fun SettingsScreen(
             error?.let { ErrorBanner(it) }
             message?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
 
-            SyncSettingsSection()
-
             LlmSettingsSection()
-
-            XSettingsSection()
         }
     }
 
@@ -154,5 +147,23 @@ fun SettingsScreen(
             },
             dismissButton = { TextButton(onClick = { pendingImport = null }) { Text("やめる") } },
         )
+    }
+}
+
+/** Where the server is and how the app gets in (docs/android.md, "同期"). */
+@Composable
+fun SyncSettingsScreen(nav: Navigator) = SettingsSection("同期", nav) { SyncSettingsSection() }
+
+@Composable
+fun XSettingsScreen(nav: Navigator) = SettingsSection("Xの取り込み", nav) { XSettingsSection() }
+
+@Composable
+private fun SettingsSection(
+    title: String,
+    nav: Navigator,
+    content: @Composable () -> Unit,
+) = SubScreen(title, nav::back) {
+    Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Tokens.spacingSm)) {
+        content()
     }
 }

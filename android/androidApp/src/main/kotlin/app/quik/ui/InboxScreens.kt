@@ -9,21 +9,28 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -33,7 +40,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.core.content.edit
+import app.quik.AppContainer
+import app.quik.R
 import app.quik.container
 import app.quik.shared.db.DeliveryEntity
 import app.quik.shared.db.MemoWithDetails
@@ -43,9 +56,14 @@ import app.quik.shared.model.DeliveryStatus
 import app.quik.shared.model.MemoState
 import app.quik.shared.model.memoState
 import app.quik.shared.sync.SyncEngine
+import app.quik.shared.task.ConvertOutcome
 import coil3.compose.AsyncImage
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import java.io.File
+
+/** How much of its width a card must be swiped, so that scrolling does not make tasks. */
+private const val SWIPE_PART = 0.4f
 
 fun MemoState.label(): String =
     when (this) {
@@ -109,11 +127,11 @@ private fun JudgeOutcome.message(): String? =
     }
 
 @Composable
-fun InboxScreen(
-    nav: Navigator,
-    modifier: Modifier = Modifier,
-) {
+fun InboxScreen(nav: Navigator) {
     val context = LocalContext.current
+    val notices = LocalNotices.current
+    val reachable = rememberReachable()
+    var titling by remember { mutableStateOf<String?>(null) }
     val container = context.container
     val memos by container.db
         .memoDao()
@@ -136,9 +154,8 @@ fun InboxScreen(
         }
     }
 
-    SubScreen("Inbox", nav::back, modifier, actions = {
-        TextButton(onClick = { nav.go(Screen.Archive) }) { Text("アーカイブ") }
-        TextButton(onClick = { nav.go(Screen.Settings) }) { Text("設定") }
+    TabScreen(Screen.Tab.INBOX, nav, actions = {
+        TextButton(onClick = { nav.go(Screen.Archive) }) { Text("アーカイブ", color = MaterialTheme.colorScheme.onSurfaceVariant) }
     }) {
         val states = memos.map { it.state() }
         val awaiting = states.count { it == MemoState.AWAITING_CONFIRMATION }
@@ -163,24 +180,146 @@ fun InboxScreen(
         Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Tokens.spacingSm)) {
             if (shown.isEmpty()) Text("メモはありません。", color = MaterialTheme.colorScheme.onSurfaceVariant)
             shown.forEach { item ->
-                val state = item.state()
-                Card(onClick = { nav.go(Screen.MemoDetail(item.memo.id)) }) {
-                    Text(item.title(), style = MaterialTheme.typography.bodyMedium, maxLines = 2)
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.spacingSm)) {
-                        StatusChip(state.label(), isError = state == MemoState.FAILED)
-                        if (state == MemoState.AWAITING_CONFIRMATION && item.deliveries.any { it.awaitsByLlm(llmRuleIds) }) {
-                            StatusChip("LLMの判定")
+                key(item.memo.id) {
+                    // A memo without text has no title to take, so the user is asked for one.
+                    val convert: suspend () -> Boolean = {
+                        if (item.memo.body.isBlank()) {
+                            titling = item.memo.id
+                            false
+                        } else {
+                            convertToTask(container, notices, item.memo.id)
                         }
-                        Text(
-                            formatTime(item.memo.createdAt),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    }
+                    val press: () -> Unit = { container.scope.launch { convert() } }
+                    SwipeToTask(enabled = reachable, onSwipe = convert) {
+                        InboxCard(
+                            item,
+                            llmRuleIds,
+                            onOpen = { nav.go(Screen.MemoDetail(item.memo.id)) },
+                            onConvert = press.takeIf { reachable },
                         )
                     }
                 }
             }
         }
     }
+
+    titling?.let { id ->
+        TaskTitleDialog(onDismiss = { titling = null }) { title ->
+            titling = null
+            container.scope.launch { convertToTask(container, notices, id, title) }
+        }
+    }
+}
+
+@Composable
+private fun InboxCard(
+    item: MemoWithDetails,
+    llmRuleIds: Set<String>,
+    onOpen: () -> Unit,
+    /** Null while the server cannot be reached. */
+    onConvert: (() -> Unit)?,
+) {
+    val state = item.state()
+    // The swipe has a way without a gesture: an action a screen reader offers.
+    val actions = listOfNotNull(onConvert?.let { CustomAccessibilityAction("ToDoにする") { true.also { _ -> it() } } })
+    Card(onClick = onOpen, modifier = Modifier.semantics { customActions = actions }) {
+        Text(item.title(), style = MaterialTheme.typography.bodyMedium, maxLines = 2)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.spacingSm)) {
+            StatusChip(state.label(), isError = state == MemoState.FAILED)
+            if (state == MemoState.AWAITING_CONFIRMATION && item.deliveries.any { it.awaitsByLlm(llmRuleIds) }) {
+                StatusChip("LLMの判定")
+            }
+            Text(
+                formatTime(item.memo.createdAt),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+/** A card that becomes a task when it is swiped to the right. [onSwipe] returns false to put the card back. */
+@Composable
+private fun SwipeToTask(
+    enabled: Boolean,
+    onSwipe: suspend () -> Boolean,
+    content: @Composable () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val state = rememberSwipeToDismissBoxState(positionalThreshold = { width -> width * SWIPE_PART })
+    SwipeToDismissBox(
+        state = state,
+        backgroundContent = {
+            Surface(
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = Tokens.spacingMd),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Tokens.spacingSm),
+                ) {
+                    Icon(painterResource(R.drawable.ic_todo), contentDescription = null)
+                    Text("ToDoにする", style = MaterialTheme.typography.labelLarge)
+                }
+            }
+        },
+        enableDismissFromEndToStart = false,
+        gesturesEnabled = enabled,
+        onDismiss = { scope.launch { if (!onSwipe()) state.reset() } },
+    ) { content() }
+}
+
+/**
+ * Turns a memo into a task and says what happened. Returns whether the memo left the Inbox. It goes on when the
+ * screen is left, so a memo is not half converted.
+ */
+private suspend fun convertToTask(
+    container: AppContainer,
+    notices: Notices,
+    memoId: String,
+    title: String? = null,
+): Boolean {
+    val outcome = container.scope.async { container.taskMaker.fromMemo(memoId, title) }.await()
+    notices.show(
+        when (outcome) {
+            is ConvertOutcome.Done ->
+                when {
+                    !outcome.created -> "このメモは、もうToDoになっています（${outcome.task.status.label()}）"
+                    outcome.archived -> "ToDoにしました"
+                    else -> "ToDoにしました。送信が終わるまで、メモはInboxに残ります"
+                }
+            is ConvertOutcome.Failed -> "ToDoにできませんでした。${outcome.cause.message}"
+            ConvertOutcome.Gone -> "このメモは削除されています"
+        },
+    )
+    return outcome is ConvertOutcome.Done && outcome.archived
+}
+
+@Composable
+private fun TaskTitleDialog(
+    onDismiss: () -> Unit,
+    onTitle: (String) -> Unit,
+) {
+    var title by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("ToDoのタイトル") },
+        text = {
+            OutlinedTextField(
+                title,
+                { title = it },
+                label = { Text("本文がないので、1行で書いてください") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        },
+        confirmButton = { TextButton(enabled = title.isNotBlank(), onClick = { onTitle(title.trim()) }) { Text("ToDoにする") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("やめる") } },
+    )
 }
 
 @Composable
@@ -205,6 +344,19 @@ fun MemoDetailScreen(
     val llmRuleIds = rememberLlmRuleIds()
     var judging by remember(id) { mutableStateOf(false) }
     var judgeMessage by remember(id) { mutableStateOf<String?>(null) }
+    val notices = LocalNotices.current
+    val reachable = rememberReachable()
+    var converting by remember(id) { mutableStateOf(false) }
+    var titling by remember(id) { mutableStateOf(false) }
+    val convert: (String?) -> Unit = { title ->
+        converting = true
+        scope.launch {
+            // What was typed but not saved belongs to the task too.
+            body?.takeIf { editable && it != details?.memo?.body }?.let { container.inbox.updateBody(id, it) }
+            if (convertToTask(container, notices, id, title)) nav.back()
+            converting = false
+        }
+    }
 
     LaunchedEffect(details) {
         val d = details ?: return@LaunchedEffect
@@ -238,6 +390,13 @@ fun MemoDetailScreen(
             )
             if (editable && body != null && body != d.memo.body) {
                 Button(onClick = { scope.launch { container.inbox.updateBody(id, body!!) } }) { Text("本文を保存") }
+            }
+            if (d.memo.archivedAt == null) {
+                OutlinedButton(
+                    enabled = reachable && !converting,
+                    onClick = { if ((body ?: d.memo.body).isBlank()) titling = true else convert(null) },
+                ) { Text(if (converting) "ToDoにしています…" else "ToDoにする") }
+                if (!reachable) StatusText("通信できないので、ToDoにはできません。")
             }
             if (d.attachments.isNotEmpty()) {
                 Row(
@@ -326,13 +485,20 @@ fun MemoDetailScreen(
             }) { Text("このメモを削除", color = MaterialTheme.colorScheme.error) }
         }
 
+        if (titling) {
+            TaskTitleDialog(onDismiss = { titling = false }) { title ->
+                titling = false
+                convert(title)
+            }
+        }
+
         if (choosing) {
             AlertDialog(
                 onDismissRequest = { choosing = false },
                 title = { Text("転送先を選ぶ") },
                 text = {
                     Column {
-                        if (destinations.isEmpty()) Text("転送先がありません。設定から追加してください。")
+                        if (destinations.isEmpty()) Text("転送先がありません。メニューの「転送先」から追加してください。")
                         destinations.forEach { dest ->
                             TextButton(
                                 onClick = {
@@ -372,16 +538,17 @@ fun ArchiveScreen(
         .collectAsState(initial = emptyList())
     SubScreen("アーカイブ", nav::back, modifier) {
         Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Tokens.spacingSm)) {
-            if (memos.isEmpty()) Text("送信を終えたメモはまだありません。", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (memos.isEmpty()) Text("送信を終えたメモや、ToDoにしたメモはまだありません。", color = MaterialTheme.colorScheme.onSurfaceVariant)
             memos.forEach { item ->
-                val sent =
-                    item.deliveries.joinToString("、") { d ->
-                        (destinations.find { it.id == d.destinationId }?.name ?: "削除された転送先")
-                    }
+                // Without a send, the memo was archived because it became a task, here or in the web app.
+                val how =
+                    item.deliveries
+                        .joinToString("、") { d -> destinations.find { it.id == d.destinationId }?.name ?: "削除された転送先" }
+                        .ifEmpty { "送信なし" }
                 Card(onClick = { nav.go(Screen.MemoDetail(item.memo.id)) }) {
                     Text(item.title(), style = MaterialTheme.typography.bodyMedium, maxLines = 2)
                     Text(
-                        "$sent ・ ${formatTime(item.deliveries.mapNotNull { it.sentAt }.maxOrNull() ?: item.memo.archivedAt!!)}",
+                        "$how ・ ${formatTime(item.deliveries.mapNotNull { it.sentAt }.maxOrNull() ?: item.memo.archivedAt!!)}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

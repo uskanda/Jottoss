@@ -11,30 +11,31 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.SnapshotStateList
+import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -43,15 +44,17 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.core.content.edit
+import app.quik.R
 import app.quik.capture.PhotoAccess
 import app.quik.capture.RecentImages
 import app.quik.capture.saveAndEvaluate
-import app.quik.container
+import app.quik.capture.saveAsTask
 import app.quik.shared.model.EntryPoint
 import coil3.compose.AsyncImage
 
@@ -59,16 +62,16 @@ private const val RECENT_LIMIT = 12
 private const val PREFS = "capture"
 private const val KEY_ASKED = "photoPermissionAsked"
 
-/** The first screen of the app: write at once, attach recent images with a tap (capture spec). */
+private val uriListSaver = listSaver<SnapshotStateList<Uri>, Uri>(save = { it.toList() }, restore = { it.toMutableStateList() })
+
+/** The first screen of the app: write at once, attach recent images with a tap (docs/android.md, "記録"). */
 @Composable
-fun CaptureScreen(
-    onOpenInbox: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
+fun CaptureScreen(nav: Navigator) {
     val context = LocalContext.current
     var text by rememberSaveable { mutableStateOf("") }
-    val selected = remember { mutableStateListOf<Uri>() }
-    val picked = remember { mutableStateListOf<Uri>() }
+    val selected = rememberSaveable(saver = uriListSaver) { mutableStateListOf() }
+    val picked = rememberSaveable(saver = uriListSaver) { mutableStateListOf() }
+    var saving by remember { mutableStateOf(false) }
     var access by remember { mutableStateOf(RecentImages.access(context)) }
     var recent by remember { mutableStateOf(emptyList<Uri>()) }
 
@@ -100,15 +103,18 @@ fun CaptureScreen(
         keyboard?.show()
     }
 
-    Column(
-        modifier = modifier.fillMaxSize().padding(horizontal = Tokens.spacingMd).imePadding(),
-        verticalArrangement = Arrangement.spacedBy(Tokens.spacingSm),
-    ) {
-        InboxEntry(onOpenInbox)
+    fun clear() {
+        text = ""
+        selected.clear()
+        picked.clear()
+    }
+
+    TabScreen(Screen.Tab.CAPTURE, nav) {
         OutlinedTextField(
             value = text,
             onValueChange = { text = it },
             modifier = Modifier.fillMaxWidth().weight(1f).focusRequester(focus),
+            readOnly = saving,
             placeholder = { Text("何を残す？") },
             textStyle = MaterialTheme.typography.bodyLarge,
         )
@@ -128,21 +134,33 @@ fun CaptureScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (access != PhotoAccess.FULL) {
-                OutlinedButton(
-                    onClick = { pickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                    modifier = Modifier.heightIn(min = Tokens.minTouch),
-                ) { Text("写真を選ぶ") }
+                IconButton(onClick = { pickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) {
+                    Icon(painterResource(R.drawable.ic_image_plus), contentDescription = "写真を選ぶ")
+                }
             }
-            Row(modifier = Modifier.weight(1f), horizontalArrangement = Arrangement.End) {
+            // With large text the two buttons do not fit side by side; they wrap instead of being cut.
+            FlowRow(
+                modifier = Modifier.weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(Tokens.spacingSm, Alignment.End),
+                verticalArrangement = Arrangement.spacedBy(Tokens.spacingXs),
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        // The text stays on the screen until it is safe, as a task or as a memo.
+                        saving = true
+                        saveAsTask(context, text, EntryPoint.APP, selected.toList()) {
+                            saving = false
+                            clear()
+                        }
+                    },
+                    enabled = text.isNotBlank() && !saving,
+                ) { Text(if (saving) "入れています…" else "ToDoとして保存") }
                 Button(
                     onClick = {
                         saveAndEvaluate(context, text, EntryPoint.APP, selected.toList())
-                        text = ""
-                        selected.clear()
-                        picked.clear()
+                        clear()
                     },
-                    enabled = text.isNotBlank() || selected.isNotEmpty(),
-                    modifier = Modifier.heightIn(min = Tokens.minTouch),
+                    enabled = (text.isNotBlank() || selected.isNotEmpty()) && !saving,
                 ) { Text("保存") }
             }
         }
@@ -188,25 +206,6 @@ private fun Thumbnail(
             ) {
                 Text("✓", color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.labelLarge)
             }
-        }
-    }
-}
-
-/** The way from the capture screen to the Inbox, with the memos that need the user. */
-@Composable
-private fun InboxEntry(onOpenInbox: () -> Unit) {
-    val context = LocalContext.current
-    val dao = context.container.db.deliveryDao()
-    val awaiting by dao.observeCount("AWAITING_CONFIRMATION").collectAsState(initial = 0)
-    val failed by dao.observeCount("FAILED").collectAsState(initial = 0)
-    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-        TextButton(onClick = onOpenInbox, modifier = Modifier.heightIn(min = Tokens.minTouch)) {
-            val counts =
-                buildList {
-                    if (awaiting > 0) add("確認待ち $awaiting")
-                    if (failed > 0) add("失敗 $failed")
-                }
-            Text(if (counts.isEmpty()) "Inbox" else "Inbox（${counts.joinToString("・")}）")
         }
     }
 }

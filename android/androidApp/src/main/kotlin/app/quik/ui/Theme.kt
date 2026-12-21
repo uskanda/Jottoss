@@ -25,6 +25,9 @@ object Tokens {
     val roundedSm = 4.dp
     val roundedMd = 8.dp
     val minTouch = 48.dp
+
+    /** Depth comes from colour and lines, never from a shadow. */
+    val flat = 0.dp
 }
 
 private val Light =

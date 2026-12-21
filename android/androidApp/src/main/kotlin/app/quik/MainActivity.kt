@@ -5,10 +5,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
@@ -34,7 +31,7 @@ class MainActivity : ComponentActivity() {
                         nav = navigator
                         if (savedInstanceState == null) open(intent)
                     }
-                    AppRoot(nav = navigator, modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing))
+                    AppRoot(navigator)
                 }
             }
         }
@@ -49,7 +46,7 @@ class MainActivity : ComponentActivity() {
     private fun open(intent: Intent) {
         val memoId = intent.getStringExtra(EXTRA_MEMO) ?: return
         val choose = intent.getBooleanExtra(EXTRA_CHOOSE_DESTINATION, false)
-        nav?.reset(Screen.Capture, Screen.Inbox, Screen.MemoDetail(memoId, choose))
+        nav?.reset(Screen.Tab.CAPTURE, Screen.Tab.INBOX, Screen.MemoDetail(memoId, choose))
         intent.removeExtra(EXTRA_MEMO)
     }
 

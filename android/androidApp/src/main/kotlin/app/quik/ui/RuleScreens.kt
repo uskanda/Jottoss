@@ -285,7 +285,7 @@ fun RuleEditScreen(
 
             Text("転送先", style = MaterialTheme.typography.labelLarge)
             if (destinations.isEmpty()) {
-                Text("転送先がありません。先に設定の「転送先」から追加してください。", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("転送先がありません。先にメニューの「転送先」から追加してください。", color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else {
                 Picker(
                     "転送先",

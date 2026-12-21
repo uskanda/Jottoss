@@ -7,6 +7,8 @@ import app.quik.container
 import app.quik.shared.capture.UnsupportedContentException
 import app.quik.shared.inbox.StoredFile
 import app.quik.shared.model.EntryPoint
+import app.quik.shared.task.SaveOutcome
+import app.quik.shared.task.TaskFailure
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -52,3 +54,39 @@ fun saveAndEvaluate(
         withContext(Dispatchers.Main) { Toast.makeText(app, "保存しました", Toast.LENGTH_SHORT).show() }
     }
 }
+
+/**
+ * Saves [text] as a task, or as a memo when that fails, and tells which. [onSaved] runs on the main thread once the
+ * text is safe. It outlives the calling screen.
+ */
+fun saveAsTask(
+    context: Context,
+    text: String,
+    entryPoint: EntryPoint,
+    uris: List<Uri>,
+    onSaved: () -> Unit,
+) {
+    val app = context.applicationContext
+    app.container.scope.launch {
+        val outcome = app.container.taskMaker.save(text, entryPoint, copyAttachments(app, uris).files)
+        withContext(Dispatchers.Main) {
+            Toast.makeText(app, outcome.message(), if (outcome is SaveOutcome.AsTask) Toast.LENGTH_SHORT else Toast.LENGTH_LONG).show()
+            onSaved()
+        }
+    }
+}
+
+private fun SaveOutcome.message(): String =
+    when (this) {
+        is SaveOutcome.AsTask -> "ToDoに入れました"
+        is SaveOutcome.AsMemo -> {
+            val reason =
+                when (cause.failure) {
+                    TaskFailure.OFFLINE -> "通信できないので"
+                    TaskFailure.NOT_CONFIGURED -> "同期を設定していないので"
+                    TaskFailure.AUTH -> "サーバーの認証で拒否されたので"
+                    TaskFailure.SERVER -> "サーバーが受け付けなかったので"
+                }
+            "${reason}メモに入れました。InboxからToDoにできます"
+        }
+    }

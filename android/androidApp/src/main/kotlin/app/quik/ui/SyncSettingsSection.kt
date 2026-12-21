@@ -45,9 +45,8 @@ fun SyncSettingsSection() {
     var confirmingClear by remember { mutableStateOf(false) }
     val status by container.sync.observeStatus().collectAsState(initial = SyncStatus(null, null))
 
-    Text("同期", style = MaterialTheme.typography.labelLarge)
     Text(
-        "サーバーを設定すると、メモをWebアプリと共有します。設定しなければ、メモはこの端末だけに保存します。",
+        "Jottossのサーバーを設定すると、メモを同期し、「今やる」と「探す」でToDoを使えます。設定しなければ、メモはこの端末だけに保存します。",
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -93,7 +92,11 @@ fun SyncSettingsSection() {
                     scope.launch {
                         val next = SyncSettings(normalized, clientId.trim(), clientSecret.trim())
                         // What was remembered belongs to the old server; a new one gets every memo again.
-                        if (saved != null && saved?.serverUrl != next.serverUrl) container.sync.reset()
+                        if (saved != null && saved?.serverUrl != next.serverUrl) {
+                            container.sync.reset()
+                            container.today.forget()
+                            container.search.forget()
+                        }
                         container.syncSettings.save(next)
                         saved = next
                         url = normalized
@@ -143,6 +146,8 @@ fun SyncSettingsSection() {
                 TextButton(onClick = {
                     confirmingClear = false
                     scope.launch {
+                        container.today.forget()
+                        container.search.forget()
                         container.syncSettings.clear()
                         container.sync.reset()
                         SyncWork.schedulePeriodic(context)

@@ -86,7 +86,7 @@ class TaskMaker(
             when (val outcome = sync()) {
                 SyncOutcome.Success -> Unit
                 SyncOutcome.NotConfigured ->
-                    return failed(TaskFailure.NOT_CONFIGURED, "サーバーを設定していません。設定の「同期」で設定してください。")
+                    return failed(TaskFailure.NOT_CONFIGURED, "サーバーを設定していません。メニューの「同期」で設定してください。")
                 is SyncOutcome.Failed ->
                     return failed(if (outcome.offline) TaskFailure.OFFLINE else TaskFailure.SERVER, outcome.reason)
             }

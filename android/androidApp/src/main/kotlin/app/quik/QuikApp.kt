@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import app.quik.drive.GoogleAuthorization
 import app.quik.media.MediaStoreLibrary
+import app.quik.net.Connectivity
 import app.quik.notify.AndroidNotifier
 import app.quik.shared.capture.AttachmentStore
 import app.quik.shared.db.DatabaseFactory
@@ -29,6 +30,12 @@ import app.quik.shared.sync.BlobFile
 import app.quik.shared.sync.HttpSyncApi
 import app.quik.shared.sync.SyncEngine
 import app.quik.shared.sync.SyncSettingsStore
+import app.quik.shared.task.HttpTaskApi
+import app.quik.shared.task.SearchStore
+import app.quik.shared.task.TaskCache
+import app.quik.shared.task.TaskMaker
+import app.quik.shared.task.TodayStore
+import app.quik.shared.task.newTaskId
 import app.quik.shared.todoist.TodoistConnector
 import app.quik.shared.webhook.WebhookConnector
 import app.quik.shared.xpost.HttpXMediaDownloader
@@ -150,6 +157,30 @@ class AppContainer(
         )
     }
 
+    val connectivity by lazy { Connectivity(appContext, scope) }
+
+    // Tasks live on the server (docs/android.md, "タスク"); the device keeps only the last lists it read.
+    private val taskApi by lazy { HttpTaskApi(serverHttp, settings = { syncSettings.load() }) }
+    private val taskCache by lazy {
+        val file = File(appContext.filesDir, "tasks.json")
+        TaskCache(
+            object : BlobFile {
+                override fun read(): ByteArray? = file.takeIf { it.exists() }?.readBytes()
+
+                override fun write(data: ByteArray) = file.writeBytes(data)
+
+                override fun delete() {
+                    file.delete()
+                }
+            },
+            settings = { syncSettings.load() },
+        )
+    }
+    private val newTaskId = { newTaskId(System.currentTimeMillis()) }
+    val today by lazy { TodayStore(taskApi, taskCache, { System.currentTimeMillis() }, newTaskId) }
+    val search by lazy { SearchStore(taskApi, taskCache, { System.currentTimeMillis() }) }
+    val taskMaker by lazy { TaskMaker(inbox, taskApi, sync = { sync.run() }, newId = newTaskId) }
+
     // X post import (add-x-post-media). The settings, Bearer Token included, stay in this file: never in the settings file or sync.
     val xSettings by lazy {
         val file = File(appContext.filesDir, "x-settings.bin")
@@ -169,8 +200,8 @@ class AppContainer(
 
     private val xHttp by lazy { HttpClient(OkHttp) { install(HttpTimeout) { requestTimeoutMillis = X_TIMEOUT_MILLIS } } }
 
-    // Like syncHttp, it must not follow Cloudflare Access's redirect to its sign-in page. The reader sets the timeout.
-    private val xServerHttp by lazy {
+    // Like syncHttp, it must not follow Cloudflare Access's redirect to its sign-in page. The callers set the timeout.
+    private val serverHttp by lazy {
         HttpClient(OkHttp) {
             followRedirects = false
             install(HttpTimeout)
@@ -181,7 +212,7 @@ class AppContainer(
         val api =
             XSourcePostReader(
                 settings = { xSettings.load() },
-                server = ServerXPostReader(xServerHttp, settings = { xSettings.load() }, sync = { syncSettings.load() }),
+                server = ServerXPostReader(serverHttp, settings = { xSettings.load() }, sync = { syncSettings.load() }),
                 api = XApiPostReader(xHttp, settings = { xSettings.load() }),
             )
         val status = AppSettings(appContext)

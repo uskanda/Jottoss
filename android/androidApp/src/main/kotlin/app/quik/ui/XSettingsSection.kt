@@ -46,7 +46,6 @@ fun XSettingsSection() {
     val note = MaterialTheme.typography.labelSmall
     val noteColor = MaterialTheme.colorScheme.onSurfaceVariant
 
-    Text("Xのポストの取り込み", style = MaterialTheme.typography.labelLarge)
     Text(
         "メモの本文にXのポストのURLがあるとき、ポストの画像と動画を添付に加え、リンク先のURLを本文に足します。" +
             "取り込んでからルールを評価するので、画像や動画をGoogle Driveや端末へ自動で保存できます。",
