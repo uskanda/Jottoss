@@ -94,6 +94,22 @@ export async function createTask(
 }
 
 /** メモから「ToDoにする」で作ったタスク。無ければ null。 */
+/** メモの id から、そのメモから作ったタスクの id を引く。タスクの無いメモは入らない。 */
+export async function taskIdsFromMemos(db: D1Database, memoIds: string[]): Promise<Record<string, string>> {
+  if (memoIds.length === 0) return {};
+  // 引数の数の上限（D1 は100）に掛からないよう、id の一覧は JSON の1つの値で渡す。
+  const { results } = await db
+    .prepare(
+      `SELECT source_memo_id AS memo_id, id FROM task
+       WHERE source_memo_id IN (SELECT value FROM json_each(?))
+       ORDER BY created_at DESC`,
+    )
+    .bind(JSON.stringify(memoIds))
+    .all<{ memo_id: string; id: string }>();
+  // 同じメモから作ったタスクは1つだけだが、古いものを優先するため新しい順に読んで上書きする。
+  return Object.fromEntries(results.map((r) => [r.memo_id, r.id]));
+}
+
 export async function findTaskFromMemo(db: D1Database, memoId: string): Promise<Task | null> {
   const id = await db.prepare("SELECT id FROM task WHERE source_memo_id = ? ORDER BY created_at LIMIT 1").bind(memoId).first<string>("id");
   return id ? getTask(db, id) : null;

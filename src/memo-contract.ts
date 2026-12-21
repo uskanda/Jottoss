@@ -46,9 +46,13 @@ export type MemoDto = {
 
 /** `GET /api/memos?view=inbox|archive&q=…&limit=…` */
 export type MemoView = "inbox" | "archive";
-export type MemoListResponse = { memos: MemoDto[] };
+/** `taskIds` は、ToDo にしたメモの id から、作ったタスクの id を引く表。端末の同期の型には入れない。 */
+export type MemoListResponse = { memos: MemoDto[]; taskIds: Record<string, string> };
 
-/** `GET /api/memos/:id`、`POST /api/memos`、`PATCH /api/memos/:id`、`DELETE /api/memos/:id/attachments/:attachmentId` */
+/** `GET /api/memos/:id`。`taskId` は、このメモから作ったタスクの id。 */
+export type MemoDetailResponse = { memo: MemoDto; taskId: string | null };
+
+/** `POST /api/memos`、`PATCH /api/memos/:id`、`DELETE /api/memos/:id/attachments/:attachmentId` */
 export type MemoResponse = { memo: MemoDto };
 
 /**
