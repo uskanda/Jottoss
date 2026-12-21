@@ -12,7 +12,9 @@ import {
   MAX_ATTACHMENT_BYTES,
   type AttachmentDto,
   type DeliveryDto,
+  type MemoDetailResponse,
   type MemoDto,
+  type MemoListResponse,
   type SyncRequest,
   type SyncResponse,
   type XPostResponse,
@@ -34,6 +36,7 @@ import {
   type MemoQuery,
   type Stores,
 } from "./memos";
+import { taskIdsFromMemos } from "./tasks";
 import { readXPost, type PostSource } from "./xpost";
 
 export type MemoDeps = {
@@ -91,13 +94,15 @@ export function memoRoutes(deps: MemoDeps): App {
   api.get("/memos", async (c) => {
     const query = parseMemoQuery(c.req.query());
     if (typeof query === "string") return c.json({ error: query }, 400);
-    return c.json({ memos: await listMemos(c.env.DB, query) });
+    const memos = await listMemos(c.env.DB, query);
+    return c.json<MemoListResponse>({ memos, taskIds: await taskIdsFromMemos(c.env.DB, memos.map((m) => m.id)) });
   });
 
   api.get("/memos/:id", async (c) => {
     const memo = await getMemo(c.env.DB, c.req.param("id"));
     if (!memo || memo.deletedAt != null) return c.json({ error: "メモがない" }, 404);
-    return c.json({ memo });
+    const taskIds = await taskIdsFromMemos(c.env.DB, [memo.id]);
+    return c.json<MemoDetailResponse>({ memo, taskId: taskIds[memo.id] ?? null });
   });
 
   api.post("/memos", async (c) => {

@@ -1,7 +1,11 @@
 import type {
+  Memo,
+  MemoTaskIds,
+  MemoView,
   NewTask,
   Project,
   ReviewAction,
+  SearchResult,
   TagCount,
   Task,
   TaskChange,
@@ -25,14 +29,13 @@ export class UiError extends Error {
  * リダイレクトを追わずに受け、JSON でなければログイン切れとして扱う。
  */
 export async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  return send<T>(method, path, body === undefined ? {} : { type: "application/json", body: JSON.stringify(body) });
+}
+
+async function send<T>(method: string, path: string, { type, body }: { type?: string; body?: BodyInit }): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(path, {
-      method,
-      headers: body === undefined ? {} : { "content-type": "application/json" },
-      body: body === undefined ? undefined : JSON.stringify(body),
-      redirect: "manual",
-    });
+    res = await fetch(path, { method, headers: type ? { "content-type": type } : {}, body, redirect: "manual" });
   } catch {
     throw new UiError("通信できませんでした。電波の良いところで、もう一度試してください。", { offline: true });
   }
@@ -69,6 +72,23 @@ export const api = {
   review: () => request<WeeklyReview>("GET", "/api/review"),
   sort: (id: string, action: ReviewAction) =>
     request<{ task: Task; dropped_this_week: number }>("POST", `/api/review/${id}`, { action }),
+
+  listMemos: (view: MemoView) => request<{ memos: Memo[]; taskIds: MemoTaskIds }>("GET", `/api/memos?view=${view}&limit=200`),
+  getMemo: (id: string) => request<{ memo: Memo; taskId: string | null }>("GET", `/api/memos/${encodeURIComponent(id)}`),
+  /** 添付は先に uploadAttachment で送ってから、同じ id でメモを作る。 */
+  createMemo: (id: string, body: string) => request<{ memo: Memo }>("POST", "/api/memos", { id, body }),
+  editMemo: (id: string, body: string) => request<{ memo: Memo }>("PATCH", `/api/memos/${encodeURIComponent(id)}`, { body }),
+  deleteMemo: (id: string) => request<{ deleted: true }>("DELETE", `/api/memos/${encodeURIComponent(id)}`),
+  removeAttachment: (memoId: string, attachmentId: string) =>
+    request<{ memo: Memo }>("DELETE", `/api/memos/${encodeURIComponent(memoId)}/attachments/${encodeURIComponent(attachmentId)}`),
+  uploadAttachment: (memoId: string, attachmentId: string, file: File) =>
+    send<{ ok: true }>("PUT", `/api/attachments/${encodeURIComponent(attachmentId)}${query({ memoId, fileName: file.name })}`, {
+      type: file.type || "application/octet-stream",
+      body: file,
+    }),
+  memoToTask: (id: string) => request<{ task: Task; created: boolean }>("POST", `/api/memos/${encodeURIComponent(id)}/task`, {}),
+
+  search: (q: string) => request<SearchResult>("GET", `/api/search${query({ q })}`),
 
   pushKey: () => request<{ key: string }>("GET", "/api/push/key"),
   subscribePush: (subscription: PushSubscriptionJSON) => request<{ ok: true }>("POST", "/api/push/subscriptions", subscription),

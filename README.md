@@ -43,17 +43,17 @@ Jottossは、続けることを最優先にした個人用のToDoアプリであ
 決定の一覧は [plans/phase2-projects-tags/decisions.md](plans/phase2-projects-tags/decisions.md) にある。
 
 フェーズ3では、Quik（スマホのクイックメモ）のメモを Jottoss に入れ、メモとタスクを1か所にまとめる。
-段階1（サーバー）と段階2（Android）を実装した。本番にはまだ出していない。
-決定は[段階1](plans/phase3-memos/decisions.md)と[段階2](plans/phase3-memos/stage2-android.md)の計画にある。
+段階1（サーバー）、段階2（Android）、段階3（PWA）を実装した。サーバーは 2026-12-21 に本番に出した。
+決定は[段階1](plans/phase3-memos/decisions.md)、[段階2](plans/phase3-memos/stage2-android.md)、[段階3](plans/phase3-memos/stage3-web.md)の計画にある。
 
 | 機能 | 状態 |
 | --- | --- |
-| メモ（Inbox）の保存と、Android のアプリとの同期（`/api/sync`、添付は R2） | 実装した。本番にはまだ出していない |
+| メモ（Inbox）の保存と、Android のアプリとの同期（`/api/sync`、添付は R2） | 本番に出した。スマホはまだつないでいない |
 | X のポストの読み取り（FxTwitter） | 実装した |
-| 「ToDoにする」（メモから、元のメモを指すタスクを作る） | 実装した（API・MCP） |
-| メモとタスクの横断の検索 | 実装した（API・MCP） |
+| 「ToDoにする」（メモから、元のメモを指すタスクを作る） | 実装した（API・MCP・Android・PWA） |
+| メモとタスクの横断の検索 | 実装した（API・MCP・Android・PWA） |
 | Android のアプリ（記録・Inbox・今やる・探すの4つのタブ） | 実装した。実機にはまだ入れていない |
-| PWA へのメモの画面の取り込み | 段階3。まだ |
+| PWA の Inbox（メモを書く・添付・見る・直す・消す・ToDoにする、アーカイブ） | 実装した |
 
 ## 開発
 

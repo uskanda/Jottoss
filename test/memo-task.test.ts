@@ -33,6 +33,17 @@ it("同じメモから2回「ToDoにする」と、最初に作ったタスク�
   expect((await jt.list()).body.tasks).toHaveLength(1);
 });
 
+it("メモの一覧と1件の応答は、ToDo にしたメモから作ったタスクの id を持つ", async () => {
+  const jt = memoApp("2026-12-21T01:00:00Z");
+  await jt.record("w1", "ゴミ袋を買い足す");
+  await jt.record("w2", "読みたい本のメモ");
+  const made = await jt.toTask("w1");
+
+  expect((await jt.inbox()).body.taskIds).toEqual({ w1: made.body.task.id });
+  expect((await jt.call("GET", "/api/memos/w1")).body).toMatchObject({ memo: { id: "w1" }, taskId: made.body.task.id });
+  expect((await jt.call("GET", "/api/memos/w2")).body).toMatchObject({ memo: { id: "w2" }, taskId: null });
+});
+
 it("タイトルを渡せばそれを使い、本文の無いメモはタイトルが要る", async () => {
   const jt = memoApp("2026-12-21T01:00:00Z");
   await jt.record("w1", "https://example.com/article");

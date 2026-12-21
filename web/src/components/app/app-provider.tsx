@@ -8,6 +8,7 @@ import { readOutbox, writeOutbox } from "@/lib/outbox";
 import { registerServiceWorker } from "@/lib/service-worker";
 import type { Project, Task } from "@/lib/types";
 import { ErrorBanner, type ShownError } from "./error-banner";
+import { MemoViewer, type OpenMemo } from "./memo-viewer";
 import { TaskEditor } from "./task-editor";
 
 type AppState = {
@@ -20,6 +21,8 @@ type AppState = {
   /** 送信待ちを送れたときに増える。今やるの画面が読み直しに使う。 */
   outboxSent: number;
   openEditor: (task: Task, onSaved: () => void) => void;
+  /** メモのダイアログを開く。直したり消したりしたら onChanged を呼ぶ。 */
+  openMemo: (id: string, onChanged: () => void) => void;
 };
 
 const AppContext = createContext<AppState | null>(null);
@@ -46,6 +49,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [error, setError] = useState<ShownError | null>(null);
   const [outboxSent, setOutboxSent] = useState(0);
   const [editing, setEditing] = useState<{ task: Task; onSaved: () => void } | null>(null);
+  const [viewing, setViewing] = useState<OpenMemo>(null);
   const flushing = useRef(false);
 
   const showError = useCallback((e: unknown) => {
@@ -112,10 +116,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [pathname, setDormantCount]);
 
   const openEditor = useCallback((task: Task, onSaved: () => void) => setEditing({ task, onSaved }), []);
+  const openMemo = useCallback((id: string, onChanged: () => void) => setViewing({ id, onChanged }), []);
 
   const value = useMemo<AppState>(
-    () => ({ projects, loadProjects, dormantCount, setDormantCount, showError, outboxSent, openEditor }),
-    [projects, loadProjects, dormantCount, setDormantCount, showError, outboxSent, openEditor],
+    () => ({ projects, loadProjects, dormantCount, setDormantCount, showError, outboxSent, openEditor, openMemo }),
+    [projects, loadProjects, dormantCount, setDormantCount, showError, outboxSent, openEditor, openMemo],
   );
 
   return (
@@ -123,6 +128,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       <ErrorBanner error={error} onClose={() => setError(null)} />
       {children}
       <TaskEditor editing={editing} onClose={() => setEditing(null)} />
+      <MemoViewer open={viewing} onClose={() => setViewing(null)} />
     </AppContext>
   );
 }

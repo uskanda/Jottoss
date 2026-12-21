@@ -31,6 +31,8 @@
   --radius: 0.75rem;
   --tap: 2.75rem;
   --bottom-nav: 4rem;
+  /* 広い画面で、タブを並べる左の列の幅。 */
+  --side-nav: 13rem;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -84,6 +86,7 @@
   --radius-xl: calc(var(--radius) + 4px);
   --spacing-tap: var(--tap);
   --spacing-bottom-nav: var(--bottom-nav);
+  --spacing-side-nav: var(--side-nav);
   --font-sans: "Hiragino Sans", "Noto Sans JP", system-ui, sans-serif;
 }
 
