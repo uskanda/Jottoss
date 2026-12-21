@@ -10,7 +10,7 @@ import app.quik.AppSettings
 import app.quik.container
 import java.util.concurrent.TimeUnit
 
-/** Once a day, deletes archived memos past the retention period (design.md, decision 10). */
+/** Once a day, takes archived memos past the retention period off the device; the server keeps them. */
 class RetentionWorker(
     context: Context,
     params: WorkerParameters,

@@ -22,6 +22,8 @@ import app.quik.shared.model.contentKinds
 import app.quik.shared.model.extractUrls
 import app.quik.shared.routing.MemoFacts
 import app.quik.shared.routing.RuleEngine
+import app.quik.shared.sync.SyncEngine.Companion.toDto
+import app.quik.shared.sync.digest
 import app.quik.shared.xpost.XDownload
 import app.quik.shared.xpost.XFailure
 import app.quik.shared.xpost.XImport
@@ -398,17 +400,25 @@ class InboxService(
         scheduler.schedule(deliveryId)
     }
 
-    /** Deletes archived memos older than the retention period (inbox spec, "保持期間による削除"). */
+    /**
+     * Takes archived memos past the retention period off the device (docs/android.md, "保持期間"). The server keeps
+     * them: no tombstone is left, so only [delete] ever removes a memo there. While [syncing], a memo waits until the
+     * server holds all of it, files included. Without sync the device has the only copy, and this deletes it.
+     */
     suspend fun releaseArchived(
         retentionDays: Int,
-        @Suppress("UNUSED_PARAMETER") syncing: Boolean,
+        syncing: Boolean,
     ) {
         val cutoff = clock.nowMillis() - retentionDays.toLong() * DAY_MILLIS
-        db.memoDao().archivedBefore(cutoff).forEach { details ->
-            deleteRows(details, leaveTombstone = true)
+        val names = db.destinationDao().all().associate { it.id to it.name }
+        db.memoDao().archivedBefore(cutoff).filter { !syncing || it.isOnServer(names) }.forEach { details ->
+            deleteRows(details, leaveTombstone = false)
             details.attachments.forEach { files.remove(it.path) }
         }
     }
+
+    private fun MemoWithDetails.isOnServer(destinationNames: Map<String, String>) =
+        toDto(destinationNames).digest() == memo.syncedDigest && attachments.all { it.remote }
 
     private suspend fun deliveriesWith(
         memoId: String,

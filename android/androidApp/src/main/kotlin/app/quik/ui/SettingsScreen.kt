@@ -116,7 +116,7 @@ fun SettingsScreen(
                 }) { Text("保存") }
             }
             Text(
-                "送信を終えたメモは、アーカイブに移してからこの日数が過ぎると削除します。",
+                "アーカイブしたメモは、この日数が過ぎると端末から外します。同期していれば、サーバーには残ります。同期していないと、メモは消えます。",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
