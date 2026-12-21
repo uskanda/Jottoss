@@ -1,16 +1,27 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- The mark of web/public/icon.svg. Change it there first. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+    <!-- The 120 units of the icon fill the 72 the launcher shows. -->
     <group
-        android:translateX="36"
-        android:translateY="36"
-        android:scaleX="1.5"
-        android:scaleY="1.5">
+        android:translateX="18"
+        android:translateY="18"
+        android:scaleX="0.6"
+        android:scaleY="0.6">
         <path
-            android:fillColor="#FFFFFFFF"
-            android:pathData="M3,17.25V21h3.75L17.81,9.94l-3.75,-3.75L3,17.25zM20.71,7.04a1,1 0,0 0,0 -1.41l-2.34,-2.34a1,1 0,0 0,-1.41 0l-1.83,1.83 3.75,3.75 1.83,-1.83z" />
+            android:pathData="M88,65A32,32 0,1 1,50.5 30.5"
+            android:strokeWidth="9"
+            android:strokeColor="#FFFFD84D"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+        <path
+            android:pathData="M38,58L54,74L96,26M74,26L96,26L96,48"
+            android:strokeWidth="9"
+            android:strokeColor="#FFFFFFFF"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
     </group>
 </vector>

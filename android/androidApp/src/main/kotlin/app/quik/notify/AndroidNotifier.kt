@@ -63,7 +63,7 @@ class AndroidNotifier(
             val notification =
                 NotificationCompat
                     .Builder(context, CHANNEL_AWAITING)
-                    .setSmallIcon(R.drawable.ic_quik)
+                    .setSmallIcon(R.drawable.ic_jottoss)
                     .setContentTitle(if (byLlm) "確認待ち（LLMの判定）: $names" else "確認待ち: $names")
                     .setContentText(summary(memo.memo.body, memo.attachments.size))
                     .setContentIntent(openMemo(memoId))
@@ -84,7 +84,7 @@ class AndroidNotifier(
             val notification =
                 NotificationCompat
                     .Builder(context, CHANNEL_FAILURE)
-                    .setSmallIcon(R.drawable.ic_quik)
+                    .setSmallIcon(R.drawable.ic_jottoss)
                     .setContentTitle("${name}への送信に失敗しました")
                     .setContentText(listOfNotNull(delivery.lastError, summary(memo.memo.body, memo.attachments.size)).joinToString(" / "))
                     .setContentIntent(openMemo(delivery.memoId))

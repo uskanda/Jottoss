@@ -37,7 +37,7 @@ fun ColumnScope.GoogleDriveDestinationForm(
     val container = LocalContext.current.container
     val scope = rememberCoroutineScope()
     var name by remember { mutableStateOf("") }
-    var folderName by remember { mutableStateOf("Quik") }
+    var folderName by remember { mutableStateOf("Jottoss") }
     var errors by remember { mutableStateOf(emptyList<GoogleDriveError>()) }
     var grant by remember { mutableStateOf<GrantState?>(null) }
     var asking by remember { mutableStateOf(false) }
@@ -60,7 +60,7 @@ fun ColumnScope.GoogleDriveDestinationForm(
         folderName,
         { folderName = it },
         label = { Text("フォルダーの名前") },
-        supportingText = { Text("この名前のフォルダーをQuikがDriveに作り、その中に置きます。Quikが作ったファイルだけを扱います。") },
+        supportingText = { Text("この名前のフォルダーをJottossがDriveに作り、その中に置きます。Jottossが作ったファイルだけを扱います。") },
         modifier = Modifier.fillMaxWidth(),
         singleLine = true,
     )

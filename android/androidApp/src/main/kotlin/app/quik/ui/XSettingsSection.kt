@@ -103,7 +103,7 @@ fun XSettingsSection() {
             if (enabled && source == XSource.X_API && token.isBlank()) {
                 error = "公式のX APIで読むには、Bearer Tokenを入力してください。"
             } else if (enabled && source == XSource.SERVER && container.syncSettings.load() == null) {
-                error = "Macのサーバーで読むには、先に同期を設定してください。"
+                error = "Jottossのサーバーで読むには、先に同期を設定してください。"
             } else {
                 val next = XSettings(enabled, token.trim(), source)
                 container.xSettings.save(next)
@@ -146,7 +146,7 @@ fun XSettingsSection() {
 
 private fun sourceLabel(source: XSource): String =
     when (source) {
-        XSource.SERVER -> "Macのサーバー"
+        XSource.SERVER -> "Jottossのサーバー"
         XSource.X_API -> "公式のX API"
     }
 

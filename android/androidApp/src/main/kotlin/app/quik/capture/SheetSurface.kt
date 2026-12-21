@@ -12,7 +12,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 
-/** A panel at the bottom of a translucent screen laid over another app (DESIGN.md, Elevation & Depth). */
+/** A panel at the bottom of a translucent screen laid over another app (docs/android.md, Elevation & Depth). */
 @Composable
 fun SheetSurface(content: @Composable () -> Unit) {
     Box(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing), contentAlignment = Alignment.BottomCenter) {

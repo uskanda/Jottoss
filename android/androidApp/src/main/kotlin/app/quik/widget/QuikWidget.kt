@@ -146,7 +146,7 @@ private fun WriteButton(context: Context) {
             "書く",
             style =
                 TextStyle(
-                    color = ColorProvider(day = Color(0xFFFFFFFF), night = Color(0xFF3A1300)),
+                    color = ColorProvider(day = Color(0xFFFFFFFF), night = Color(0xFF14201A)),
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Medium,
                 ),

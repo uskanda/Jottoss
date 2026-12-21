@@ -171,7 +171,7 @@ class TodoistConnectorTest {
             val result = connector().send(delivery, memo, listOf(image, pdf), config, secrets)
 
             assertIs<SendResult.Success>(result)
-            assertEquals("添付: 2件（a1.png、資料.pdf）はQuikにあります", description().last())
+            assertEquals("添付: 2件（a1.png、資料.pdf）はJottossにあります", description().last())
             assertEquals(1, requests.size)
         }
 

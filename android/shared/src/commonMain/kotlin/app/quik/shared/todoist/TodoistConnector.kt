@@ -123,7 +123,7 @@ class TodoistConnector(
             add("記録元: " + memo.entryPoint.label() + (memo.sourceApp?.let { "（$it）" } ?: ""))
             add("記録日時: " + Instant.fromEpochMilliseconds(memo.createdAtEpochMillis))
             if (attachments.isNotEmpty()) {
-                add("添付: ${attachments.size}件（${attachments.joinToString("、") { it.fileName }}）はQuikにあります")
+                add("添付: ${attachments.size}件（${attachments.joinToString("、") { it.fileName }}）はJottossにあります")
             }
         }.joinToString("\n")
 
@@ -132,6 +132,6 @@ class TodoistConnector(
 
         /** Todoist does not document a limit for a task's content; 500 is an assumption (add-connectors design.md). */
         const val MAX_CONTENT_LENGTH = 500
-        private const val NO_BODY = "Quikのメモ"
+        private const val NO_BODY = "Jottossのメモ"
     }
 }

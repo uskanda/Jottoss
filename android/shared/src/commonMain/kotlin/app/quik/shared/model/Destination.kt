@@ -42,6 +42,7 @@ sealed interface DestinationConfig {
     @Serializable
     @SerialName("googleDrive")
     data class GoogleDrive(
+        /** The default stays "Quik": a destination saved with it holds no folder name, so a new default would move its files. */
         val folderName: String = "Quik",
     ) : DestinationConfig
 
@@ -49,6 +50,7 @@ sealed interface DestinationConfig {
     @Serializable
     @SerialName("localMedia")
     data class LocalMedia(
+        /** See [GoogleDrive.folderName]. */
         val folderName: String = "Quik",
     ) : DestinationConfig
 }

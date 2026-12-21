@@ -33,7 +33,7 @@ fun ColumnScope.LocalMediaDestinationForm(
     val container = LocalContext.current.container
     val scope = rememberCoroutineScope()
     var name by remember { mutableStateOf("") }
-    var folderName by remember { mutableStateOf("Quik") }
+    var folderName by remember { mutableStateOf("Jottoss") }
     var errors by remember { mutableStateOf(emptyList<LocalMediaError>()) }
 
     LaunchedEffect(id) {

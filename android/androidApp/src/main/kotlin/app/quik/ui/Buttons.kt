@@ -10,7 +10,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.material3.Button as M3Button
 import androidx.compose.material3.OutlinedButton as M3OutlinedButton
 
-/** DESIGN.md button-primary: primary color, rounded.md, at least 48dp tall. */
+/** The main action of a screen (docs/android.md): primary colour, at least 48dp tall. */
 @Composable
 fun Button(
     onClick: () -> Unit,
@@ -25,7 +25,7 @@ fun Button(
     content = content,
 )
 
-/** DESIGN.md button-secondary: surface-container with an outline border, rounded.md. */
+/** A second action (docs/android.md): the card colour with an outline border. */
 @Composable
 fun OutlinedButton(
     onClick: () -> Unit,

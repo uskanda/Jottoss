@@ -105,7 +105,7 @@ class WebhookConnector(
         secrets: Secrets,
         nowMillis: Long,
     ): TestSendResult {
-        val memo = Memo("test-$nowMillis", "Quikからの試験送信", nowMillis, EntryPoint.APP)
+        val memo = Memo("test-$nowMillis", "Jottossからの試験送信", nowMillis, EntryPoint.APP)
         val body = payload(memo, emptyList()).toString().encodeToByteArray()
         return try {
             val code = post(config, secrets, memo.id, body)

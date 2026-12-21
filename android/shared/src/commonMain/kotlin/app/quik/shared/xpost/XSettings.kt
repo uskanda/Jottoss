@@ -9,7 +9,7 @@ import kotlinx.serialization.json.jsonObject
 
 /** Where posts are read (glossary: 取得の手段). */
 enum class XSource {
-    /** The sync server on the owner's Mac, which reads with FxTwitter and, failing that, the reader account. */
+    /** The Jottoss server the app syncs with, which reads with FxTwitter and, failing that, the reader account. */
     SERVER,
 
     /** The official X API v2 with the owner's Bearer Token. */

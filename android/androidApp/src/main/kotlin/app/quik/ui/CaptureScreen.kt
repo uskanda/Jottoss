@@ -160,7 +160,7 @@ private fun Thumbnail(
         if (isSelected) {
             BorderStroke(3.dp, MaterialTheme.colorScheme.primary)
         } else {
-            BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
         }
     Box(
         modifier =

@@ -60,7 +60,7 @@ fun SyncSettingsSection() {
         url,
         { url = it },
         label = { Text("サーバーのURL") },
-        placeholder = { Text("https://quik.example.com") },
+        placeholder = { Text("https://jottoss.example.com") },
         singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
         modifier = Modifier.fillMaxWidth(),
@@ -87,7 +87,7 @@ fun SyncSettingsSection() {
             val normalized = SyncSettings.normalizeUrl(url, allowLocalHttp)
             message = null
             when {
-                normalized == null -> error = "サーバーのURLは、httpsで始まる形で入力してください（例: https://quik.example.com）。"
+                normalized == null -> error = "サーバーのURLは、httpsで始まる形で入力してください（例: https://jottoss.example.com）。"
                 clientId.isBlank() || clientSecret.isBlank() -> error = "Client IDとClient Secretを入力してください。"
                 else ->
                     scope.launch {

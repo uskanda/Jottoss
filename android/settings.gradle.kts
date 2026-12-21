@@ -1,4 +1,4 @@
-rootProject.name = "Quik"
+rootProject.name = "Jottoss"
 
 pluginManagement {
     repositories {

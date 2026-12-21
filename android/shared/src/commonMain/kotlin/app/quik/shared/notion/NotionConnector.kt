@@ -288,6 +288,6 @@ class NotionConnector(
         private const val BASE = "https://api.notion.com/v1"
         private const val MAX_BLOCKS = 100
         private const val MAX_TEXT_LENGTH = 2000
-        private const val NO_BODY = "Quikのメモ"
+        private const val NO_BODY = "Jottossのメモ"
     }
 }

@@ -14,7 +14,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
 
-/** DESIGN.md card: one item of a list. */
+/** A card (docs/android.md): one item of a list. */
 @Composable
 fun Card(
     onClick: (() -> Unit)?,
@@ -29,7 +29,7 @@ fun Card(
                 .let { if (onClick != null) it.clickable(onClick = onClick) else it },
         color = MaterialTheme.colorScheme.surfaceContainer,
         shape = MaterialTheme.shapes.medium,
-        border = BorderStroke(Dp.Hairline, MaterialTheme.colorScheme.outline),
+        border = BorderStroke(Dp.Hairline, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Column(modifier = Modifier.padding(Tokens.spacingMd)) { content() }
     }
@@ -48,7 +48,7 @@ fun ListRow(
     }
 }
 
-/** DESIGN.md banner-error. */
+/** What went wrong and what to do next (docs/android.md). */
 @Composable
 fun ErrorBanner(text: String) {
     Surface(color = MaterialTheme.colorScheme.error, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth()) {
@@ -61,7 +61,7 @@ fun ErrorBanner(text: String) {
     }
 }
 
-/** DESIGN.md status-chip; failure uses the error color. */
+/** A state in words (docs/android.md); failure uses the error colour. */
 @Composable
 fun StatusChip(
     text: String,

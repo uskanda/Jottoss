@@ -89,7 +89,7 @@ fun SettingsScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Row(horizontalArrangement = Arrangement.spacedBy(Tokens.spacingSm)) {
-                OutlinedButton(onClick = { exportLauncher.launch("quik-settings.json") }) { Text("書き出す") }
+                OutlinedButton(onClick = { exportLauncher.launch("jottoss-settings.json") }) { Text("書き出す") }
                 OutlinedButton(onClick = { importLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) }) { Text("読み込む") }
             }
 
