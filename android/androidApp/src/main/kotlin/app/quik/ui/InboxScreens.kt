@@ -38,6 +38,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -183,7 +185,10 @@ fun InboxScreen(nav: Navigator) {
                 key(item.memo.id) {
                     // A memo without text has no title to take, so the user is asked for one.
                     val convert: suspend () -> Boolean = {
-                        if (item.memo.body.isBlank()) {
+                        if (!reachable) {
+                            notices.show("通信できないので、ToDoにはできません。")
+                            false
+                        } else if (item.memo.body.isBlank()) {
                             titling = item.memo.id
                             false
                         } else {
@@ -191,7 +196,7 @@ fun InboxScreen(nav: Navigator) {
                         }
                     }
                     val press: () -> Unit = { container.scope.launch { convert() } }
-                    SwipeToTask(enabled = reachable, onSwipe = convert) {
+                    SwipeToTask(onSwipe = convert) {
                         InboxCard(
                             item,
                             llmRuleIds,
@@ -242,7 +247,6 @@ private fun InboxCard(
 /** A card that becomes a task when it is swiped to the right. [onSwipe] returns false to put the card back. */
 @Composable
 private fun SwipeToTask(
-    enabled: Boolean,
     onSwipe: suspend () -> Boolean,
     content: @Composable () -> Unit,
 ) {
@@ -268,7 +272,6 @@ private fun SwipeToTask(
             }
         },
         enableDismissFromEndToStart = false,
-        gesturesEnabled = enabled,
         onDismiss = { scope.launch { if (!onSwipe()) state.reset() } },
     ) { content() }
 }
@@ -305,17 +308,22 @@ private fun TaskTitleDialog(
     onTitle: (String) -> Unit,
 ) {
     var title by remember { mutableStateOf("") }
+    val focus = remember { FocusRequester() }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("ToDoのタイトル") },
+        title = { Text("ToDoにする") },
         text = {
-            OutlinedTextField(
-                title,
-                { title = it },
-                label = { Text("本文がないので、1行で書いてください") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(Tokens.spacingSm)) {
+                Text("本文のないメモなので、何をするかを1行で書いてください。", style = MaterialTheme.typography.bodyMedium)
+                OutlinedTextField(
+                    title,
+                    { title = it },
+                    label = { Text("タイトル") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().focusRequester(focus),
+                )
+            }
+            LaunchedEffect(Unit) { focus.requestFocus() }
         },
         confirmButton = { TextButton(enabled = title.isNotBlank(), onClick = { onTitle(title.trim()) }) { Text("ToDoにする") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("やめる") } },

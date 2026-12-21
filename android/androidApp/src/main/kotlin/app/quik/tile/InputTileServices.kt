@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.content.Intent
 import android.os.Build
+import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import app.quik.capture.QuickInputActivity
 import app.quik.capture.QuickTaskActivity
@@ -12,6 +13,15 @@ import app.quik.shared.model.EntryPoint
 /** A Quick Settings tile that opens one of the small input screens with one press (docs/android.md, "記録の入口"). */
 abstract class InputTileService : TileService() {
     protected abstract fun screen(): Intent
+
+    // Without a state the panel greys the tile out as unavailable.
+    override fun onStartListening() {
+        super.onStartListening()
+        qsTile?.apply {
+            state = Tile.STATE_INACTIVE
+            updateTile()
+        }
+    }
 
     @SuppressLint("StartActivityAndCollapseDeprecated")
     override fun onClick() {

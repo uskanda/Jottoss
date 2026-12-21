@@ -114,7 +114,6 @@ fun CaptureScreen(nav: Navigator) {
             value = text,
             onValueChange = { text = it },
             modifier = Modifier.fillMaxWidth().weight(1f).focusRequester(focus),
-            readOnly = saving,
             placeholder = { Text("何を残す？") },
             textStyle = MaterialTheme.typography.bodyLarge,
         )
@@ -147,10 +146,14 @@ fun CaptureScreen(nav: Navigator) {
                 OutlinedButton(
                     onClick = {
                         // The text stays on the screen until it is safe, as a task or as a memo.
+                        // It stays editable, because a read-only field would put the keyboard away.
                         saving = true
-                        saveAsTask(context, text, EntryPoint.APP, selected.toList()) {
+                        val sent = text
+                        saveAsTask(context, sent, EntryPoint.APP, selected.toList()) {
+                            val more = text.withoutSent(sent)
                             saving = false
                             clear()
+                            text = more
                         }
                     },
                     enabled = text.isNotBlank() && !saving,
@@ -166,6 +169,9 @@ fun CaptureScreen(nav: Navigator) {
         }
     }
 }
+
+/** What was typed after [sent] went out; it is not saved yet. */
+internal fun String.withoutSent(sent: String): String = if (startsWith(sent)) removePrefix(sent).trimStart() else this
 
 @Composable
 private fun Thumbnail(

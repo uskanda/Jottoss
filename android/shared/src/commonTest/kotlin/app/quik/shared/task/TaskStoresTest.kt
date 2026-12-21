@@ -107,8 +107,9 @@ class TaskStoresTest {
             assertEquals(TaskStatus.DONE, api.tasks.getValue("a").status)
             assertTrue(store.edit("new0", TaskEdit("c", null, "2027-01-01", null)))
             assertEquals(listOf("c"), store.titles())
+            // The undo puts it back where it was, below the newer one.
             assertTrue(store.restore("a"))
-            assertEquals(listOf("a", "c"), store.titles())
+            assertEquals(listOf("c", "a"), store.titles())
             assertTrue(
                 store.state.value.busy
                     .isEmpty(),
@@ -117,7 +118,7 @@ class TaskStoresTest {
             api.failure = TaskFailure.OFFLINE
             val later = today()
             later.refresh()
-            assertEquals(listOf("a", "c"), later.titles())
+            assertEquals(listOf("c", "a"), later.titles())
         }
 
     @Test

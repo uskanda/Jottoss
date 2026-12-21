@@ -93,7 +93,6 @@ private fun QuickTask(
                 value = text,
                 onValueChange = { text = it },
                 modifier = Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = "ToDoを1行で入れる" },
-                readOnly = saving,
                 placeholder = { Text("思いついたことを1行で") },
                 textStyle = MaterialTheme.typography.bodyLarge,
                 singleLine = true,

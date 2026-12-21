@@ -37,7 +37,11 @@ fun OutlinedButton(
     modifier = modifier.heightIn(min = Tokens.minTouch),
     enabled = enabled,
     shape = MaterialTheme.shapes.medium,
-    border = BorderStroke(ButtonDefaults.outlinedButtonBorder(enabled).width, MaterialTheme.colorScheme.outline),
+    border =
+        BorderStroke(
+            ButtonDefaults.outlinedButtonBorder(enabled).width,
+            if (enabled) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.outlineVariant,
+        ),
     colors = ButtonDefaults.outlinedButtonColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
     content = content,
 )

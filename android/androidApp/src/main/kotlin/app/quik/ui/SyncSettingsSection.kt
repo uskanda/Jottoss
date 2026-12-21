@@ -91,8 +91,8 @@ fun SyncSettingsSection() {
                 else ->
                     scope.launch {
                         val next = SyncSettings(normalized, clientId.trim(), clientSecret.trim())
-                        // What was remembered belongs to the old server; a new one gets every memo again.
-                        if (saved != null && saved?.serverUrl != next.serverUrl) {
+                        // What was remembered belongs to the old server, or to one no longer known; a new one gets every memo again.
+                        if (saved?.serverUrl != next.serverUrl) {
                             container.sync.reset()
                             container.today.forget()
                             container.search.forget()

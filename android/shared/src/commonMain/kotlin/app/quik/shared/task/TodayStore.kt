@@ -83,7 +83,7 @@ class TodayStore(
         return change(id) {
             val task = api.add(id, title, memo = null)
             unsent = null
-            ({ tasks -> listOf(task) + tasks.filter { it.id != task.id } })
+            ({ tasks -> tasks.with(task) })
         }
     }
 
@@ -97,7 +97,7 @@ class TodayStore(
     suspend fun restore(id: String): Boolean =
         change(id) {
             val task = api.move(id, TaskStatus.ACTIVE)
-            ({ tasks -> listOf(task) + tasks.filter { it.id != id } })
+            ({ tasks -> tasks.with(task) })
         }
 
     suspend fun edit(
@@ -108,6 +108,10 @@ class TodayStore(
             val task = api.edit(id, edit)
             ({ tasks -> tasks.map { if (it.id == id) task else it } })
         }
+
+    /** In the server's order, newest first, so an undo puts the task back where it was. */
+    private fun List<Task>.with(task: Task) =
+        (filter { it.id != task.id } + task).sortedWith(compareByDescending<Task> { it.createdAt }.thenByDescending { it.id })
 
     fun dismissFailure() = mutable.update { it.copy(failure = null) }
 

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -30,6 +31,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -71,13 +73,12 @@ fun TaskStatus.label(): String =
         TaskStatus.DROPPED -> "捨てた"
     }
 
-/** Whether a call to the server is worth pressing: there is a network, and the last call reached the server. */
+/** Whether a call to the server is worth pressing. With a network but no answer, the call itself says so. */
 @Composable
 fun rememberReachable(): Boolean {
-    val container = LocalContext.current.container
-    val online by container.connectivity.online.collectAsState()
-    val today by container.today.state.collectAsState()
-    return online && !today.offline
+    val online by LocalContext.current.container.connectivity.online
+        .collectAsState()
+    return online
 }
 
 /** The active tasks: add one on top, check one off (docs/android.md, "今やる"). */
@@ -110,7 +111,8 @@ fun TodayScreen(nav: Navigator) {
             Button(onClick = { nav.go(Screen.SyncSettings) }) { Text("同期を設定する") }
             return@TabScreen
         }
-        AddTask(enabled = canAct)
+        val rows = rememberLazyListState()
+        AddTask(enabled = canAct, onAdded = { rows.animateScrollToItem(0) })
         if (failure != null) {
             ServerNotice(
                 offline = failure.failure == TaskFailure.OFFLINE,
@@ -130,11 +132,13 @@ fun TodayScreen(nav: Navigator) {
             }
         }
         val tasks = state.tasks
+        // A keyed list holds its first row in place, which would hide a newer task above the top.
+        SideEffect { if (!rows.canScrollBackward) rows.requestScrollToItem(0) }
         when {
             tasks == null -> if (state.loading) StatusText("読み込み中…")
             tasks.isEmpty() -> StatusText("今やるものはありません。思いついたら1行で入れてください。")
             else ->
-                LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                LazyColumn(state = rows, modifier = Modifier.fillMaxWidth().weight(1f)) {
                     items(tasks, key = { it.id }) { task ->
                         TaskRow(
                             task = task,
@@ -162,7 +166,10 @@ private suspend fun completeWithUndo(
 }
 
 @Composable
-private fun AddTask(enabled: Boolean) {
+private fun AddTask(
+    enabled: Boolean,
+    onAdded: suspend () -> Unit,
+) {
     val container = LocalContext.current.container
     val scope = rememberCoroutineScope()
     var title by rememberSaveable { mutableStateOf("") }
@@ -173,7 +180,12 @@ private fun AddTask(enabled: Boolean) {
             adding = true
             scope.launch {
                 // The call goes on when the tab is left; the text stays until the server has the task.
-                if (container.scope.async { container.today.add(title.trim()) }.await()) title = ""
+                val sent = title
+                if (container.scope.async { container.today.add(sent.trim()) }.await()) {
+                    title = title.withoutSent(sent)
+                    adding = false
+                    onAdded()
+                }
                 adding = false
             }
         }
@@ -184,7 +196,6 @@ private fun AddTask(enabled: Boolean) {
             onValueChange = { title = it },
             modifier = Modifier.weight(1f).semantics { contentDescription = "ToDoを1行で入れる" },
             placeholder = { Text("思いついたことを1行で") },
-            readOnly = adding,
             singleLine = true,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(onDone = { submit() }),
