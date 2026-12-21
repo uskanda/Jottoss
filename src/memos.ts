@@ -45,8 +45,9 @@ const REV = "(SELECT value FROM memo_counter WHERE name = 'rev')";
 
 const bumpRev = (db: D1Database) => db.prepare("UPDATE memo_counter SET value = value + 1 WHERE name = 'rev'");
 
+/** 動画は、端末が X のポストから取り込む MP4 だけを受ける。断ると、端末の同期がそのメモで止まり続ける。 */
 export function isSupportedMimeType(mimeType: string): boolean {
-  return mimeType.startsWith("image/") || mimeType === "application/pdf";
+  return mimeType.startsWith("image/") || mimeType === "application/pdf" || mimeType === "video/mp4";
 }
 
 /** 送信待ちか送信済みの送信を持つメモは、Web からも Claude からも編集も削除もできない。 */
@@ -278,7 +279,7 @@ export async function putAttachment(
   { db, files }: Stores,
   input: { id: string; memoId: string; fileName: string; mimeType: string; data: ArrayBuffer },
 ): Promise<PutResult> {
-  if (!isSupportedMimeType(input.mimeType)) return { error: "画像とPDF以外は受け付けない", status: 400 };
+  if (!isSupportedMimeType(input.mimeType)) return { error: "画像、PDF、MP4の動画以外は受け付けない", status: 400 };
   if (input.data.byteLength > MAX_ATTACHMENT_BYTES) return { error: "添付は25MBまで", status: 413 };
   if ((await getMemo(db, input.memoId))?.deletedAt != null) return { error: "メモは削除されている", status: 409 };
   await files.put(input.id, input.data, { httpMetadata: { contentType: input.mimeType } });
