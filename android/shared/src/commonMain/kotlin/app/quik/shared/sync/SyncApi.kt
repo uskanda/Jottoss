@@ -18,6 +18,8 @@ import kotlinx.coroutines.CancellationException
 /** A sync attempt failed; [message] is shown to the user on the settings screen. */
 class SyncException(
     message: String,
+    /** The server could not be reached; trying again later may work. */
+    val offline: Boolean = false,
 ) : Exception(message)
 
 /** The calls the device makes to the sync server. Every failure is a [SyncException]. */
@@ -103,7 +105,7 @@ class HttpSyncApi(
             block()
         } catch (e: Exception) {
             if (e is CancellationException) throw e
-            throw SyncException("サーバーと通信できませんでした（${e.message ?: e::class.simpleName}）。")
+            throw SyncException("サーバーと通信できませんでした（${e.message ?: e::class.simpleName}）。", offline = true)
         }
 
     private fun ensureOk(response: HttpResponse) {

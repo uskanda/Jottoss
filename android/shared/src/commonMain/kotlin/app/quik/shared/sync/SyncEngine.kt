@@ -37,6 +37,7 @@ sealed interface SyncOutcome {
 
     data class Failed(
         val reason: String,
+        val offline: Boolean = false,
     ) : SyncOutcome
 }
 
@@ -91,7 +92,7 @@ class SyncEngine(
             } catch (e: SyncException) {
                 val reason = e.message ?: "同期に失敗しました。"
                 putMeta(META_LAST_ERROR, reason)
-                SyncOutcome.Failed(reason)
+                SyncOutcome.Failed(reason, e.offline)
             }
         }
 

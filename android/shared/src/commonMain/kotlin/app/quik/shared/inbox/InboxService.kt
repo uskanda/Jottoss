@@ -417,8 +417,34 @@ class InboxService(
         }
     }
 
+    /** Whether the server has the memo as it is now; null when the memo is gone. */
+    suspend fun isSynced(memoId: String): Boolean? {
+        val details = db.memoDao().getMemo(memoId) ?: return null
+        return details.matchesServer(db.destinationDao().all().associate { it.id to it.name })
+    }
+
+    /**
+     * The memo became a task (docs/android.md, "ToDo にする"): sends waiting for a confirmation are dropped, the rules
+     * no longer run on it, and it leaves the Inbox. Returns false when a send is waiting or failed: the memo then
+     * stays, so the user still sees how the send ends.
+     */
+    suspend fun closeAsTask(memoId: String): Boolean {
+        llm?.scheduler?.cancel(memoId)
+        x?.scheduler?.cancel(memoId)
+        keepInInbox(memoId)
+        return db.inTransaction {
+            val details = db.memoDao().getMemo(memoId) ?: return@inTransaction true
+            db.memoDao().markEvaluated(memoId)
+            if (details.deliveries.any { it.status != DeliveryStatus.SENT.name }) return@inTransaction false
+            if (details.memo.archivedAt == null) db.memoDao().archive(memoId, clock.nowMillis())
+            true
+        }
+    }
+
     private fun MemoWithDetails.isOnServer(destinationNames: Map<String, String>) =
-        toDto(destinationNames).digest() == memo.syncedDigest && attachments.all { it.remote }
+        matchesServer(destinationNames) && attachments.all { it.remote }
+
+    private fun MemoWithDetails.matchesServer(destinationNames: Map<String, String>) = toDto(destinationNames).digest() == memo.syncedDigest
 
     private suspend fun deliveriesWith(
         memoId: String,
