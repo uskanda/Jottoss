@@ -32,7 +32,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       </head>
       <body className="min-h-dvh">
         {/* 余白は body ではなくここに置く。ダイアログを開くと、スクロールを止める処理が body の余白を消すため。 */}
-        <div className="pr-[max(1rem,env(safe-area-inset-right))] pb-[calc(var(--bottom-nav)+env(safe-area-inset-bottom)+1rem)] pl-[max(1rem,env(safe-area-inset-left))]">
+        {/* 広い画面ではタブが左の列に移るので、下の余白の代わりに左を空ける。 */}
+        <div className="pr-[max(1rem,env(safe-area-inset-right))] pb-[calc(var(--bottom-nav)+env(safe-area-inset-bottom)+1rem)] pl-[max(1rem,env(safe-area-inset-left))] md:pb-8 md:pl-[calc(var(--side-nav)+2rem)]">
           <AppProvider>
             <AppHeader />
             <main className="mx-auto max-w-xl">{children}</main>

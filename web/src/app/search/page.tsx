@@ -1,5 +1,10 @@
+import { Suspense } from "react";
 import { SearchView } from "@/features/search";
 
 export default function Page() {
-  return <SearchView />;
+  return (
+    <Suspense>
+      <SearchView />
+    </Suspense>
+  );
 }

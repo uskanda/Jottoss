@@ -46,3 +46,47 @@ export const STATUS_LABEL: Record<TaskStatus, string> = {
   done: "完了",
   dropped: "捨てた",
 };
+
+// メモ（Inbox）。サーバーの src/memo-contract.ts と合わせる。日時は Unix 時刻のミリ秒。
+
+export type DeliveryStatus = "AWAITING_CONFIRMATION" | "PENDING" | "SENT" | "FAILED";
+
+export type MemoAttachment = {
+  id: string;
+  mimeType: string;
+  fileName: string;
+  sizeBytes: number;
+  /** false は、実体がサーバーになくスマホにだけある添付。 */
+  stored: boolean;
+};
+
+export type MemoDelivery = {
+  id: string;
+  destinationName: string;
+  status: DeliveryStatus;
+  lastError: string | null;
+  sentAt: number | null;
+};
+
+export type Memo = {
+  id: string;
+  body: string;
+  createdAt: number;
+  updatedAt: number;
+  /** 記録した入口。SHARE・WIDGET・TILE・APP・WEB。 */
+  entryPoint: string;
+  /** 共有元のアプリ。Claude が入れたメモは "Claude"。 */
+  sourceApp: string | null;
+  evaluated: boolean;
+  archivedAt: number | null;
+  deletedAt: number | null;
+  attachments: MemoAttachment[];
+  deliveries: MemoDelivery[];
+};
+
+export type MemoView = "inbox" | "archive";
+
+/** ToDo にしたメモの id から、作ったタスクの id を引く表。 */
+export type MemoTaskIds = Record<string, string>;
+
+export type SearchResult = { tasks: Task[]; memos: Memo[] };
