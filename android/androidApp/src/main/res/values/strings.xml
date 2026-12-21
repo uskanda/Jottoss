@@ -1,5 +1,6 @@
 <resources>
     <string name="app_name">Jottoss</string>
     <string name="tile_label">Jottossに書く</string>
-    <string name="widget_description">メモを書くボタンと直近の画像</string>
+    <string name="task_tile_label">ToDoを入れる</string>
+    <string name="widget_description">メモを書くボタン、ToDoを入れるボタン、直近の画像</string>
 </resources>

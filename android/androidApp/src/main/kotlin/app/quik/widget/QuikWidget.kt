@@ -1,11 +1,13 @@
 package app.quik.widget
 
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.widget.Toast
+import androidx.annotation.ColorRes
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -52,8 +54,10 @@ import androidx.glance.state.PreferencesGlanceStateDefinition
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
+import androidx.glance.unit.ColorProvider
 import app.quik.R
 import app.quik.capture.QuickInputActivity
+import app.quik.capture.QuickTaskActivity
 import app.quik.capture.RecentImages
 import app.quik.container
 import app.quik.shared.model.EntryPoint
@@ -69,7 +73,7 @@ private val PADDING = 8.dp
 private val uriKey = ActionParameters.Key<String>("uri")
 private val refreshKey = longPreferencesKey("refresh")
 
-/** Home screen widget: a button for the quick input screen and the newest images (capture spec). */
+/** Home screen widget: a button for a memo, one for a ToDo, and the newest images (docs/android.md, "記録の入口"). */
 class QuikWidget : GlanceAppWidget() {
     override val stateDefinition = PreferencesGlanceStateDefinition
 
@@ -103,7 +107,7 @@ private fun Content(
     images: List<Pair<Uri, Bitmap>>,
 ) {
     val width = LocalSize.current.width
-    val fitting = ((width - PADDING * 2 - BUTTON_WIDTH) / (THUMB_SIZE + GAP)).toInt().coerceIn(0, THUMBNAILS)
+    val fitting = ((width - PADDING * 2 - BUTTON_WIDTH * 2 - GAP) / (THUMB_SIZE + GAP)).toInt().coerceIn(0, THUMBNAILS)
     Row(
         modifier =
             GlanceModifier
@@ -113,7 +117,21 @@ private fun Content(
                 .padding(PADDING),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        WriteButton(context)
+        WidgetButton(
+            label = "書く",
+            spoken = "メモを書く",
+            background = R.color.widget_primary,
+            text = ColorProvider(day = Color(0xFFFFFFFF), night = Color(0xFF14201A)),
+            intent = QuickInputActivity.intent(context, EntryPoint.WIDGET),
+        )
+        Spacer(GlanceModifier.width(GAP))
+        WidgetButton(
+            label = "ToDo",
+            spoken = "ToDoを入れる",
+            background = R.color.widget_accent,
+            text = ColorProvider(day = Color(0xFF2B2A27), night = Color(0xFFEBE7DF)),
+            intent = QuickTaskActivity.intent(context, EntryPoint.WIDGET),
+        )
         images.take(fitting).forEach { (uri, bitmap) ->
             Spacer(GlanceModifier.width(GAP))
             Image(
@@ -130,27 +148,26 @@ private fun Content(
     }
 }
 
+/** The memo button has the main colour; the other one is quieter, as on the capture screen. */
 @Composable
-private fun WriteButton(context: Context) {
+private fun WidgetButton(
+    label: String,
+    spoken: String,
+    @ColorRes background: Int,
+    text: ColorProvider,
+    intent: Intent,
+) {
     Box(
         modifier =
             GlanceModifier
                 .size(width = BUTTON_WIDTH, height = THUMB_SIZE)
-                .background(R.color.widget_primary)
+                .background(background)
                 .cornerRadius(8.dp)
-                .clickable(actionStartActivity(QuickInputActivity.intent(context, EntryPoint.WIDGET)))
-                .semantics { contentDescription = "メモを書く" },
+                .clickable(actionStartActivity(intent))
+                .semantics { contentDescription = spoken },
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            "書く",
-            style =
-                TextStyle(
-                    color = ColorProvider(day = Color(0xFFFFFFFF), night = Color(0xFF14201A)),
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
-                ),
-        )
+        Text(label, style = TextStyle(color = text, fontSize = 14.sp, fontWeight = FontWeight.Medium))
     }
 }
 

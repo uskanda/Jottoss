@@ -61,11 +61,33 @@
             android:theme="@style/Theme.Quik.Overlay"
             android:windowSoftInputMode="stateAlwaysVisible|adjustResize" />
 
+        <activity
+            android:name=".capture.QuickTaskActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Quik.Overlay"
+            android:windowSoftInputMode="stateAlwaysVisible|adjustResize" />
+
         <service
             android:name=".tile.QuickInputTileService"
             android:exported="true"
             android:icon="@drawable/ic_jottoss"
             android:label="@string/tile_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.ACTIVE_TILE"
+                android:value="false" />
+        </service>
+
+        <service
+            android:name=".tile.QuickTaskTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_todo"
+            android:label="@string/task_tile_label"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
