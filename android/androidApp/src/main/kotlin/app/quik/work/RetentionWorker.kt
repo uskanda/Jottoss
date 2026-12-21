@@ -16,7 +16,8 @@ class RetentionWorker(
     params: WorkerParameters,
 ) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
-        applicationContext.container.inbox.purgeArchived(AppSettings(applicationContext).retentionDays)
+        val container = applicationContext.container
+        container.inbox.releaseArchived(AppSettings(applicationContext).retentionDays, syncing = container.syncSettings.load() != null)
         return Result.success()
     }
 

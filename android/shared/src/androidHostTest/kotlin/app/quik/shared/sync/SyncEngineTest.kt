@@ -298,14 +298,81 @@ class SyncEngineTest {
         }
 
     @Test
-    fun retentionDeletesReachTheServer() =
+    fun aMemoPastTheRetentionPeriodStaysOnTheServer() =
+        runBlocking {
+            val id = capture("古いメモ", file("/files/a.png"))
+            db.memoDao().archive(id, now)
+            sync()
+
+            now += 31 * DAY
+            inbox.releaseArchived(retentionDays = 30, syncing = true)
+            assertNull(db.memoDao().getMemo(id))
+            assertNull(disk["/files/a.png"])
+            assertTrue(db.syncDao().tombstones().isEmpty())
+            sync()
+
+            val kept = server.memos.getValue(id)
+            assertNull(kept.deletedAt)
+            assertEquals("古いメモ", kept.body)
+            assertEquals(1, server.files.size)
+        }
+
+    @Test
+    fun aReleasedMemoComesBackOnlyWhenTheServerChangesIt() =
         runBlocking {
             val id = capture("古いメモ")
             db.memoDao().archive(id, now)
             sync()
+            now += 31 * DAY
+            inbox.releaseArchived(retentionDays = 30, syncing = true)
 
-            now += 31L * 24 * 60 * 60 * 1000
-            inbox.purgeArchived(retentionDays = 30)
+            sync()
+            assertNull(db.memoDao().getMemo(id))
+
+            server.now = now
+            server.webEdit(id, "Webで直した")
+            sync()
+            assertEquals("Webで直した", body(id))
+        }
+
+    @Test
+    fun aMemoWithAChangeTheServerHasNotSeenIsNotReleased() =
+        runBlocking {
+            val id = capture("アーカイブを送れていない")
+            sync()
+            db.memoDao().archive(id, now)
+
+            now += 31 * DAY
+            inbox.releaseArchived(retentionDays = 30, syncing = true)
+            assertNotNull(db.memoDao().getMemo(id))
+
+            sync()
+            inbox.releaseArchived(retentionDays = 30, syncing = true)
+            assertNull(db.memoDao().getMemo(id))
+        }
+
+    @Test
+    fun aMemoWithAFileTheServerDoesNotHaveIsNotReleased() =
+        runBlocking {
+            val id = capture("大きい動画", file("/files/big.png", declaredSize = SyncEngine.MAX_ATTACHMENT_BYTES + 1))
+            db.memoDao().archive(id, now)
+            sync()
+
+            now += 31 * DAY
+            inbox.releaseArchived(retentionDays = 30, syncing = true)
+
+            assertNotNull(db.memoDao().getMemo(id))
+            assertNotNull(disk["/files/big.png"])
+        }
+
+    @Test
+    fun deletingAMemoByHandStillReachesTheServer() =
+        runBlocking {
+            val id = capture("自分で消す")
+            db.memoDao().archive(id, now)
+            sync()
+
+            inbox.delete(id)
             sync()
 
             assertNotNull(server.memos.getValue(id).deletedAt)
@@ -400,4 +467,8 @@ class SyncEngineTest {
             assertEquals(listOf(id), server.visible().map { it.id })
             assertEquals(1, server.files.size)
         }
+
+    private companion object {
+        const val DAY = 24L * 60 * 60 * 1000
+    }
 }

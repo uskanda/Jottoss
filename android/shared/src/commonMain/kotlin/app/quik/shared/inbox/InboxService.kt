@@ -399,7 +399,10 @@ class InboxService(
     }
 
     /** Deletes archived memos older than the retention period (inbox spec, "保持期間による削除"). */
-    suspend fun purgeArchived(retentionDays: Int) {
+    suspend fun releaseArchived(
+        retentionDays: Int,
+        @Suppress("UNUSED_PARAMETER") syncing: Boolean,
+    ) {
         val cutoff = clock.nowMillis() - retentionDays.toLong() * DAY_MILLIS
         db.memoDao().archivedBefore(cutoff).forEach { details ->
             deleteRows(details, leaveTombstone = true)

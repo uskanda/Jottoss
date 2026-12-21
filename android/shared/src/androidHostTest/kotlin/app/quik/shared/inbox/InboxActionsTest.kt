@@ -178,7 +178,7 @@ class InboxActionsTest {
         }
 
     @Test
-    fun archivedMemosPastTheRetentionPeriodAreDeleted() =
+    fun withoutSyncArchivedMemosPastTheRetentionPeriodAreDeleted() =
         runBlocking {
             val old = memo("古い")
             val recent = memo("新しい")
@@ -188,7 +188,7 @@ class InboxActionsTest {
             db.memoDao().archive(recent, archivedAt = 25 * day)
             now = 31 * day
 
-            service.purgeArchived(retentionDays = 30)
+            service.releaseArchived(retentionDays = 30, syncing = false)
 
             assertNull(db.memoDao().getMemo(old))
             assertTrue(db.memoDao().getMemo(recent) != null)
