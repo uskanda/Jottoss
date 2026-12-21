@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Quik</string>
+    <string name="tile_label">Quikに書く</string>
+    <string name="widget_description">メモを書くボタンと直近の画像</string>
+</resources>

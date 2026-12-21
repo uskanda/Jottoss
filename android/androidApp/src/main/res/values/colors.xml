@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Values from DESIGN.md (colors). Change them there first. -->
+<resources>
+    <color name="widget_surface">#FFFFFFFF</color>
+    <color name="widget_primary">#FFB8400B</color>
+    <color name="widget_on_primary">#FFFFFFFF</color>
+    <color name="surface">#FFF7F5F2</color>
+    <color name="scrim">#991A1C1E</color>
+    <color name="widget_primary_fixed">#FFB8400B</color>
+</resources>

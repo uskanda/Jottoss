@@ -1,0 +1,200 @@
+package app.quik.widget
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.widget.Toast
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.glance.GlanceId
+import androidx.glance.GlanceModifier
+import androidx.glance.Image
+import androidx.glance.ImageProvider
+import androidx.glance.LocalSize
+import androidx.glance.action.ActionParameters
+import androidx.glance.action.actionParametersOf
+import androidx.glance.action.clickable
+import androidx.glance.appwidget.GlanceAppWidget
+import androidx.glance.appwidget.GlanceAppWidgetManager
+import androidx.glance.appwidget.GlanceAppWidgetReceiver
+import androidx.glance.appwidget.SizeMode
+import androidx.glance.appwidget.action.ActionCallback
+import androidx.glance.appwidget.action.actionRunCallback
+import androidx.glance.appwidget.action.actionStartActivity
+import androidx.glance.appwidget.cornerRadius
+import androidx.glance.appwidget.provideContent
+import androidx.glance.appwidget.state.updateAppWidgetState
+import androidx.glance.background
+import androidx.glance.color.ColorProvider
+import androidx.glance.currentState
+import androidx.glance.layout.Alignment
+import androidx.glance.layout.Box
+import androidx.glance.layout.ContentScale
+import androidx.glance.layout.Row
+import androidx.glance.layout.Spacer
+import androidx.glance.layout.fillMaxSize
+import androidx.glance.layout.padding
+import androidx.glance.layout.size
+import androidx.glance.layout.width
+import androidx.glance.semantics.contentDescription
+import androidx.glance.semantics.semantics
+import androidx.glance.state.PreferencesGlanceStateDefinition
+import androidx.glance.text.FontWeight
+import androidx.glance.text.Text
+import androidx.glance.text.TextStyle
+import app.quik.R
+import app.quik.capture.QuickInputActivity
+import app.quik.capture.RecentImages
+import app.quik.container
+import app.quik.shared.model.EntryPoint
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+private const val THUMBNAILS = 4
+private const val THUMB_PX = 192
+private val THUMB_SIZE = 56.dp
+private val BUTTON_WIDTH = 64.dp
+private val GAP = 8.dp
+private val PADDING = 8.dp
+private val uriKey = ActionParameters.Key<String>("uri")
+private val refreshKey = longPreferencesKey("refresh")
+
+/** Home screen widget: a button for the quick input screen and the newest images (capture spec). */
+class QuikWidget : GlanceAppWidget() {
+    override val stateDefinition = PreferencesGlanceStateDefinition
+
+    // Exact: LocalSize is the widget's real size, so the row shows only the thumbnails that fit.
+    override val sizeMode: SizeMode = SizeMode.Exact
+
+    override suspend fun provideGlance(
+        context: Context,
+        id: GlanceId,
+    ) {
+        provideContent {
+            // The refresh worker bumps this value; a new value reloads the thumbnails.
+            val version = currentState(refreshKey) ?: 0L
+            var images by remember { mutableStateOf(emptyList<Pair<Uri, Bitmap>>()) }
+            LaunchedEffect(version) { images = loadImages(context) }
+            Content(context, images)
+        }
+    }
+
+    private suspend fun loadImages(context: Context): List<Pair<Uri, Bitmap>> =
+        withContext(Dispatchers.IO) {
+            RecentImages.query(context, THUMBNAILS).mapNotNull { uri ->
+                RecentImages.thumbnail(context, uri, THUMB_PX)?.let { uri to it }
+            }
+        }
+}
+
+@Composable
+private fun Content(
+    context: Context,
+    images: List<Pair<Uri, Bitmap>>,
+) {
+    val width = LocalSize.current.width
+    val fitting = ((width - PADDING * 2 - BUTTON_WIDTH) / (THUMB_SIZE + GAP)).toInt().coerceIn(0, THUMBNAILS)
+    Row(
+        modifier =
+            GlanceModifier
+                .fillMaxSize()
+                .background(R.color.widget_surface)
+                .cornerRadius(8.dp)
+                .padding(PADDING),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        WriteButton(context)
+        images.take(fitting).forEach { (uri, bitmap) ->
+            Spacer(GlanceModifier.width(GAP))
+            Image(
+                provider = ImageProvider(bitmap),
+                contentDescription = "直近の画像を保存",
+                contentScale = ContentScale.Crop,
+                modifier =
+                    GlanceModifier
+                        .size(THUMB_SIZE)
+                        .cornerRadius(8.dp)
+                        .clickable(actionRunCallback<CaptureImageAction>(actionParametersOf(uriKey to uri.toString()))),
+            )
+        }
+    }
+}
+
+@Composable
+private fun WriteButton(context: Context) {
+    Box(
+        modifier =
+            GlanceModifier
+                .size(width = BUTTON_WIDTH, height = THUMB_SIZE)
+                .background(R.color.widget_primary)
+                .cornerRadius(8.dp)
+                .clickable(actionStartActivity(QuickInputActivity.intent(context, EntryPoint.WIDGET)))
+                .semantics { contentDescription = "メモを書く" },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            "書く",
+            style =
+                TextStyle(
+                    color = ColorProvider(day = Color(0xFFFFFFFF), night = Color(0xFF3A1300)),
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                ),
+        )
+    }
+}
+
+/** Tapping a thumbnail saves that image as a memo in one step. */
+class CaptureImageAction : ActionCallback {
+    override suspend fun onAction(
+        context: Context,
+        glanceId: GlanceId,
+        parameters: ActionParameters,
+    ) {
+        val uri = parameters[uriKey]?.let(Uri::parse) ?: return
+        val app = context.applicationContext
+        val stored = withContext(Dispatchers.IO) { runCatching { app.container.attachments.copy(uri) }.getOrNull() } ?: return
+        val inbox = app.container.inbox
+        val id = inbox.capture("", EntryPoint.WIDGET, sourceApp = null, files = listOf(stored))
+        inbox.evaluate(id)
+        Handler(Looper.getMainLooper()).post { Toast.makeText(app, "保存しました", Toast.LENGTH_SHORT).show() }
+    }
+}
+
+class QuikWidgetReceiver : GlanceAppWidgetReceiver() {
+    override val glanceAppWidget: GlanceAppWidget = QuikWidget()
+
+    override fun onEnabled(context: Context) {
+        super.onEnabled(context)
+        WidgetRefresh.watchImages(context)
+    }
+}
+
+/** Keeps the widget's thumbnails current. */
+object WidgetRefresh {
+    /** Bumps every widget's refresh value so it reloads its thumbnails. */
+    suspend fun update(context: Context) {
+        val manager = GlanceAppWidgetManager(context)
+        manager.getGlanceIds(QuikWidget::class.java).forEach { id ->
+            updateAppWidgetState(context, id) { prefs -> prefs[refreshKey] = System.currentTimeMillis() }
+            QuikWidget().update(context, id)
+        }
+    }
+
+    fun refreshNow(context: Context) {
+        WidgetRefreshWorker.enqueueNow(context)
+        watchImages(context)
+    }
+
+    fun watchImages(context: Context) = WidgetRefreshWorker.watch(context)
+}

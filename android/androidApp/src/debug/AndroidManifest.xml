@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!--
+        Debug builds only: lets the app sync with a development server on this machine over http. The build picks
+        the config that also trusts a development CA when scripts/webhook-sink/make-cert.sh has made one.
+    -->
+    <application android:networkSecurityConfig="${networkSecurityConfig}" />
+</manifest>
