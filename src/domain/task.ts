@@ -14,6 +14,7 @@ export type Task = {
   project_id: string | null; // 0〜1個のプロジェクトに属する
   tags: string[]; // 本人が確定したタグの名前。名前の順
   suggested_tags: string[]; // 承認待ちの提案。承認するまでタグとしては数えない
+  source_memo_id: string | null; // 「ToDoにする」で作ったときの元のメモ（Inbox）の id
   last_touched_at: string; // ISO 8601 UTC。本人の操作でだけ進む
   created_at: string;
   updated_at: string;

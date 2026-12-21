@@ -1,0 +1,89 @@
+// メモ（Inbox）の API の型。Quik の server/src/contract.ts から引き継いだ。
+// 端末の SyncWire.kt と同じ形にする。片方を変えたら、もう片方も同じ変更で直す。
+
+export const ENTRY_POINTS = ["SHARE", "WIDGET", "TILE", "APP", "WEB"] as const;
+export type EntryPoint = (typeof ENTRY_POINTS)[number];
+
+export const DELIVERY_STATUSES = ["AWAITING_CONFIRMATION", "PENDING", "SENT", "FAILED"] as const;
+export type DeliveryStatus = (typeof DELIVERY_STATUSES)[number];
+
+/** 1ファイルの上限（25MB）。超える添付は端末にだけ残る。 */
+export const MAX_ATTACHMENT_BYTES = 26_214_400;
+
+export type AttachmentDto = {
+  id: string;
+  mimeType: string;
+  fileName: string;
+  sizeBytes: number;
+  /** false は、実体がサーバーになく端末にだけある添付。 */
+  stored: boolean;
+};
+
+export type DeliveryDto = {
+  id: string;
+  destinationName: string;
+  status: DeliveryStatus;
+  lastError: string | null;
+  sentAt: number | null;
+};
+
+/** 日時はすべて Unix 時刻のミリ秒。 */
+export type MemoDto = {
+  id: string;
+  body: string;
+  createdAt: number;
+  updatedAt: number;
+  entryPoint: string;
+  sourceApp: string | null;
+  evaluated: boolean;
+  archivedAt: number | null;
+  deletedAt: number | null;
+  attachments: AttachmentDto[];
+  deliveries: DeliveryDto[];
+};
+
+// --- 要求と応答 ---
+
+/** `GET /api/memos?view=inbox|archive&q=…&limit=…` */
+export type MemoView = "inbox" | "archive";
+export type MemoListResponse = { memos: MemoDto[] };
+
+/** `GET /api/memos/:id`、`POST /api/memos`、`PATCH /api/memos/:id`、`DELETE /api/memos/:id/attachments/:attachmentId` */
+export type MemoResponse = { memo: MemoDto };
+
+/**
+ * `POST /api/memos`。添付は先に `PUT /api/attachments/:id?memoId=<id>` で送る。
+ * `sourceApp` は入れたもの（Claude が入れたときは "Claude"）。端末の共有元と同じ欄に入る。
+ */
+export type CreateMemoRequest = { id: string; body: string; sourceApp?: string };
+
+/** `PATCH /api/memos/:id` */
+export type EditMemoRequest = { body: string };
+
+/** `DELETE /api/memos/:id` */
+export type DeleteMemoResponse = { deleted: true };
+
+/** `PUT /api/attachments/:id?memoId=…&fileName=…`。本体がファイルで、`content-type` が種類。 */
+export type PutAttachmentResponse = { ok: true };
+
+/** `POST /api/sync`。端末だけが使う。 */
+export type SyncRequest = { cursor: number; changes: MemoDto[] };
+export type SyncResponse = { cursor: number; changes: MemoDto[] };
+
+// --- Xのポスト ---
+// 端末の `XPost`（shared の xpost パッケージ）と同じ項目にする。
+
+/** ポストの画像か動画の1つ。`key` は X API の media_key と同じ形。`urls` は取得を試す順。 */
+export type XMediaDto = { key: string; video: boolean; urls: string[] };
+
+/** ポストから取り込むもの。`links` は短縮を解いたリンク先の URL。 */
+export type XPostDto = { id: string; media: XMediaDto[]; links: string[] };
+
+/** 端末の `XFailure` のうち、サーバーが返すもの。TEMPORARY は後で取り込み直す。 */
+export type XReadFailure = "TEMPORARY" | "PERMANENT";
+
+/** ポストを読んだ手段。Quik の Mac のサーバーは twscrape も使った。 */
+export type XPostSource = "fxtwitter" | "twscrape";
+
+/** `GET /api/x/posts/:id`。読めなくても HTTP 200 で返す。`message` は端末が利用者に見せる。 */
+export type XPostResponse = { post: XPostDto; source: XPostSource } | { failure: XReadFailure; message: string };

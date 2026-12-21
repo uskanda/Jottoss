@@ -1,6 +1,8 @@
 declare namespace Cloudflare {
   interface Env {
     DB: D1Database;
+    /** メモの添付の実体。 */
+    FILES: R2Bucket;
     DORMANT_DAYS?: string;
     AI?: Ai;
     AI_MODEL?: string;

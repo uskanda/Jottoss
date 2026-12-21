@@ -1,0 +1,313 @@
+// メモ（Inbox）の保存と、端末・Web・Claude からの変更の受け入れ。
+// Quik の server/src/memos.ts を D1 と R2 に移したもの。決まりは plans/phase3-memos/decisions.md にある。
+// D1 は要求をまたぐトランザクションを持たないので、読んでから書き込みを1つの batch にまとめる。
+// 利用者は1人で、端末の同期は1件ずつ送るので、読みと書きの間に別の書き込みが割り込むことは考えない。
+
+import { MAX_ATTACHMENT_BYTES, type AttachmentDto, type DeliveryStatus, type MemoDto, type MemoView } from "./memo-contract";
+
+/** 削除の印を残す期間。端末がこれより長く同期しないと、削除が端末に届かない。 */
+export const TOMBSTONE_DAYS = 90;
+
+/** 一覧と検索で返す件数の既定と上限。メモは消さずに溜まるので、全件は返さない。 */
+export const DEFAULT_LIMIT = 50;
+export const MAX_LIMIT = 200;
+
+type MemoRow = {
+  id: string;
+  body: string;
+  created_at: number;
+  updated_at: number;
+  entry_point: string;
+  source_app: string | null;
+  evaluated: number;
+  archived_at: number | null;
+  deleted_at: number | null;
+  rev: number;
+};
+
+type AttachmentRow = { id: string; memo_id: string; mime_type: string; file_name: string; size_bytes: number; stored: number };
+type DeliveryRow = {
+  id: string;
+  memo_id: string;
+  destination_name: string;
+  status: DeliveryStatus;
+  last_error: string | null;
+  sent_at: number | null;
+};
+
+/** メモの表と、添付の実体の置き場所。 */
+export type Stores = { db: D1Database; files: R2Bucket };
+
+type Value = string | number | null;
+
+/** 書き込みの batch の中で、直前に進めた変更の番号を指す。 */
+const REV = "(SELECT value FROM memo_counter WHERE name = 'rev')";
+
+const bumpRev = (db: D1Database) => db.prepare("UPDATE memo_counter SET value = value + 1 WHERE name = 'rev'");
+
+export function isSupportedMimeType(mimeType: string): boolean {
+  return mimeType.startsWith("image/") || mimeType === "application/pdf";
+}
+
+/** 送信待ちか送信済みの送信を持つメモは、Web からも Claude からも編集も削除もできない。 */
+export function isLocked(memo: MemoDto): boolean {
+  return memo.deliveries.some((d) => d.status === "PENDING" || d.status === "SENT");
+}
+
+// --- 読み出し ---
+
+/** `where` は memo の表への条件。添付と送信も同じ条件で引く。 */
+async function selectMemos(db: D1Database, where: string, order: string, args: Value[] = []): Promise<MemoDto[]> {
+  const inMemos = `memo_id IN (SELECT id FROM memo WHERE ${where})`;
+  const [memos, attachments, deliveries] = await db.batch<MemoRow | AttachmentRow | DeliveryRow>([
+    db.prepare(`SELECT * FROM memo WHERE ${where} ORDER BY ${order}`).bind(...args),
+    db.prepare(`SELECT * FROM memo_attachment WHERE ${inMemos} ORDER BY rowid`).bind(...args),
+    db.prepare(`SELECT * FROM memo_delivery WHERE ${inMemos} ORDER BY rowid`).bind(...args),
+  ]);
+  const attachmentRows = attachments!.results as AttachmentRow[];
+  const deliveryRows = deliveries!.results as DeliveryRow[];
+  return (memos!.results as MemoRow[]).map((row) => ({
+    id: row.id,
+    body: row.body,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    entryPoint: row.entry_point,
+    sourceApp: row.source_app,
+    evaluated: row.evaluated === 1,
+    archivedAt: row.archived_at,
+    deletedAt: row.deleted_at,
+    attachments: attachmentRows
+      .filter((a) => a.memo_id === row.id)
+      .map((a) => ({ id: a.id, mimeType: a.mime_type, fileName: a.file_name, sizeBytes: a.size_bytes, stored: a.stored === 1 })),
+    deliveries: deliveryRows
+      .filter((d) => d.memo_id === row.id)
+      .map((d) => ({ id: d.id, destinationName: d.destination_name, status: d.status, lastError: d.last_error, sentAt: d.sent_at })),
+  }));
+}
+
+export type MemoQuery = { view: MemoView | "all"; q: string | null; limit: number };
+
+/**
+ * 削除していないメモを新しい順に返す。inbox はアーカイブしていないもの、archive はアーカイブしたもの、all は両方。
+ * q は本文の部分一致で、英字の大小は区別しない。
+ */
+export function listMemos(db: D1Database, query: MemoQuery): Promise<MemoDto[]> {
+  const where = ["deleted_at IS NULL"];
+  const args: Value[] = [];
+  if (query.view === "inbox") where.push("archived_at IS NULL");
+  if (query.view === "archive") where.push("archived_at IS NOT NULL");
+  if (query.q) {
+    where.push("instr(lower(body), lower(?)) > 0");
+    args.push(query.q);
+  }
+  // 添付と送信も同じ条件で引くので、件数の上限は id の副問い合わせで掛ける。
+  const order = query.view === "archive" ? "archived_at DESC, id" : "created_at DESC, id";
+  const limited = `id IN (SELECT id FROM memo WHERE ${where.join(" AND ")} ORDER BY ${order} LIMIT ${query.limit})`;
+  return selectMemos(db, limited, order, args);
+}
+
+/** 削除したメモも返す。呼び出し側が deletedAt を見る。 */
+export async function getMemo(db: D1Database, id: string): Promise<MemoDto | null> {
+  return (await selectMemos(db, "id = ?", "id", [id]))[0] ?? null;
+}
+
+/** `cursor` より後に変わったメモ。削除の印も含む。 */
+export const changesSince = (db: D1Database, cursor: number) => selectMemos(db, "rev > ?", "rev", [cursor]);
+
+export async function currentRev(db: D1Database): Promise<number> {
+  return (await db.prepare("SELECT value FROM memo_counter WHERE name = 'rev'").first<number>("value")) ?? 0;
+}
+
+// --- 端末からの変更 ---
+
+/** 端末から届いたメモ1件を受け入れる。 */
+export async function applyDeviceChange({ db, files }: Stores, change: MemoDto): Promise<void> {
+  const existing = await getMemo(db, change.id);
+  if (existing?.deletedAt != null) return; // 削除は編集に勝つ。復活させない。
+
+  if (change.deletedAt != null) {
+    if (existing) await deleteMemo({ db, files }, existing, change.deletedAt);
+    return;
+  }
+
+  const statements = [bumpRev(db)];
+  const contentWins = !existing || change.updatedAt >= existing.updatedAt;
+  let dropped: AttachmentDto[] = [];
+  if (contentWins) {
+    statements.push(
+      db
+        .prepare(
+          `INSERT INTO memo (id, body, created_at, updated_at, entry_point, source_app, evaluated, archived_at, rev)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ${REV})
+           ON CONFLICT(id) DO UPDATE SET body = excluded.body, updated_at = excluded.updated_at,
+             evaluated = MAX(evaluated, excluded.evaluated), archived_at = excluded.archived_at, rev = excluded.rev`,
+        )
+        .bind(
+          change.id,
+          change.body,
+          change.createdAt,
+          change.updatedAt,
+          change.entryPoint,
+          change.sourceApp,
+          change.evaluated ? 1 : 0,
+          change.archivedAt,
+        ),
+    );
+    const kept = new Set(change.attachments.map((a) => a.id));
+    dropped = (existing?.attachments ?? []).filter((a) => !kept.has(a.id));
+    for (const a of dropped) statements.push(db.prepare("DELETE FROM memo_attachment WHERE id = ?").bind(a.id));
+    for (const a of change.attachments) {
+      // 実体が先に届いていれば行はすでにあり、stored は 1 のまま残る。
+      statements.push(
+        db
+          .prepare(
+            `INSERT INTO memo_attachment (id, memo_id, mime_type, file_name, size_bytes, stored) VALUES (?, ?, ?, ?, ?, 0)
+             ON CONFLICT(id) DO UPDATE SET memo_id = excluded.memo_id, mime_type = excluded.mime_type,
+               file_name = excluded.file_name, size_bytes = excluded.size_bytes`,
+          )
+          .bind(a.id, change.id, a.mimeType, a.fileName, a.sizeBytes),
+      );
+    }
+  } else {
+    statements.push(
+      db.prepare(`UPDATE memo SET evaluated = MAX(evaluated, ?), rev = ${REV} WHERE id = ?`).bind(change.evaluated ? 1 : 0, change.id),
+    );
+  }
+
+  // 送信の状態は端末だけが書くので、常に届いた内容にする。
+  statements.push(db.prepare("DELETE FROM memo_delivery WHERE memo_id = ?").bind(change.id));
+  for (const d of change.deliveries) {
+    statements.push(
+      db
+        .prepare("INSERT INTO memo_delivery (id, memo_id, destination_name, status, last_error, sent_at) VALUES (?, ?, ?, ?, ?, ?)")
+        .bind(d.id, change.id, d.destinationName, d.status, d.lastError, d.sentAt),
+    );
+  }
+  await db.batch(statements);
+  await removeFiles(files, dropped);
+}
+
+/** メモに削除の印を付け、本文、添付、送信の写しを消す。 */
+async function deleteMemo({ db, files }: Stores, memo: MemoDto, deletedAt: number): Promise<void> {
+  await db.batch([
+    bumpRev(db),
+    db.prepare(`UPDATE memo SET body = '', deleted_at = ?, updated_at = ?, rev = ${REV} WHERE id = ?`).bind(deletedAt, deletedAt, memo.id),
+    db.prepare("DELETE FROM memo_attachment WHERE memo_id = ?").bind(memo.id),
+    db.prepare("DELETE FROM memo_delivery WHERE memo_id = ?").bind(memo.id),
+  ]);
+  await removeFiles(files, memo.attachments);
+}
+
+async function removeFiles(files: R2Bucket, attachments: AttachmentDto[]): Promise<void> {
+  const keys = attachments.filter((a) => a.stored).map((a) => a.id);
+  if (keys.length > 0) await files.delete(keys);
+}
+
+// --- Web と Claude からの操作 ---
+
+export type WebError = { error: string; status: 400 | 404 | 409 };
+export type WebResult = { memo: MemoDto } | WebError;
+
+const NOT_FOUND: WebError = { error: "メモがない", status: 404 };
+const LOCKED: WebError = { error: "送信を始めたメモは変えられない", status: 409 };
+
+/** Web か Claude で記録する。添付は先に届いている。 */
+export async function createWebMemo(
+  { db }: Stores,
+  input: { id: string; body: string; sourceApp: string | null },
+  now: number,
+): Promise<WebResult> {
+  const sent = await getMemo(db, input.id);
+  if (sent) return sent.deletedAt == null ? { memo: sent } : NOT_FOUND; // 送り直しでも同じ1件を返す。
+  const attached = await db.prepare("SELECT COUNT(*) AS n FROM memo_attachment WHERE memo_id = ?").bind(input.id).first<number>("n");
+  if (input.body.trim() === "" && (attached ?? 0) === 0) return { error: "本文か添付が要る", status: 400 };
+  await db.batch([
+    bumpRev(db),
+    db
+      .prepare(
+        `INSERT INTO memo (id, body, created_at, updated_at, entry_point, source_app, evaluated, archived_at, rev)
+         VALUES (?, ?, ?, ?, 'WEB', ?, 0, NULL, ${REV})`,
+      )
+      .bind(input.id, input.body, now, now, input.sourceApp),
+  ]);
+  return { memo: (await getMemo(db, input.id))! };
+}
+
+async function editable(db: D1Database, id: string): Promise<MemoDto | WebError> {
+  const memo = await getMemo(db, id);
+  if (!memo || memo.deletedAt != null) return NOT_FOUND;
+  return isLocked(memo) ? LOCKED : memo;
+}
+
+export async function editWebMemo({ db }: Stores, id: string, body: string, now: number): Promise<WebResult> {
+  const memo = await editable(db, id);
+  if ("error" in memo) return memo;
+  if (body.trim() === "" && memo.attachments.length === 0) return { error: "本文か添付が要る", status: 400 };
+  await db.batch([bumpRev(db), db.prepare(`UPDATE memo SET body = ?, updated_at = ?, rev = ${REV} WHERE id = ?`).bind(body, now, id)]);
+  return { memo: (await getMemo(db, id))! };
+}
+
+export async function removeWebAttachment({ db, files }: Stores, id: string, attachmentId: string, now: number): Promise<WebResult> {
+  const memo = await editable(db, id);
+  if ("error" in memo) return memo;
+  const attachment = memo.attachments.find((a) => a.id === attachmentId);
+  if (!attachment) return { error: "添付がない", status: 404 };
+  if (memo.body.trim() === "" && memo.attachments.length === 1) return { error: "本文か添付が要る", status: 400 };
+  await db.batch([
+    bumpRev(db),
+    db.prepare("DELETE FROM memo_attachment WHERE id = ?").bind(attachmentId),
+    db.prepare(`UPDATE memo SET updated_at = ?, rev = ${REV} WHERE id = ?`).bind(now, id),
+  ]);
+  await removeFiles(files, [attachment]);
+  return { memo: (await getMemo(db, id))! };
+}
+
+export async function deleteWebMemo(stores: Stores, id: string, now: number): Promise<WebError | { deleted: true }> {
+  const memo = await editable(stores.db, id);
+  if ("error" in memo) return memo;
+  await deleteMemo(stores, memo, now);
+  return { deleted: true };
+}
+
+// --- 添付の実体 ---
+
+export type PutResult = { ok: true } | { error: string; status: 400 | 409 | 413 };
+
+/** 添付の実体を置く。メモより先に届く。 */
+export async function putAttachment(
+  { db, files }: Stores,
+  input: { id: string; memoId: string; fileName: string; mimeType: string; data: ArrayBuffer },
+): Promise<PutResult> {
+  if (!isSupportedMimeType(input.mimeType)) return { error: "画像とPDF以外は受け付けない", status: 400 };
+  if (input.data.byteLength > MAX_ATTACHMENT_BYTES) return { error: "添付は25MBまで", status: 413 };
+  if ((await getMemo(db, input.memoId))?.deletedAt != null) return { error: "メモは削除されている", status: 409 };
+  await files.put(input.id, input.data, { httpMetadata: { contentType: input.mimeType } });
+  await db
+    .prepare(
+      `INSERT INTO memo_attachment (id, memo_id, mime_type, file_name, size_bytes, stored) VALUES (?, ?, ?, ?, ?, 1)
+       ON CONFLICT(id) DO UPDATE SET stored = 1, mime_type = excluded.mime_type, file_name = excluded.file_name,
+         size_bytes = excluded.size_bytes`,
+    )
+    .bind(input.id, input.memoId, input.mimeType, input.fileName, input.data.byteLength)
+    .run();
+  return { ok: true };
+}
+
+export async function getAttachment({ db, files }: Stores, id: string): Promise<{ row: AttachmentDto; body: ReadableStream } | null> {
+  const row = await db.prepare("SELECT * FROM memo_attachment WHERE id = ? AND stored = 1").bind(id).first<AttachmentRow>();
+  if (!row) return null;
+  const object = await files.get(id);
+  if (!object) return null;
+  return {
+    row: { id: row.id, mimeType: row.mime_type, fileName: row.file_name, sizeBytes: row.size_bytes, stored: true },
+    body: object.body,
+  };
+}
+
+// --- 掃除 ---
+
+/** 削除から90日を過ぎた印を消す。毎日の Cron で呼ぶ。 */
+export async function purgeTombstones(db: D1Database, now: number): Promise<void> {
+  const before = now - TOMBSTONE_DAYS * 24 * 60 * 60 * 1000;
+  await db.prepare("DELETE FROM memo WHERE deleted_at IS NOT NULL AND deleted_at < ?").bind(before).run();
+}

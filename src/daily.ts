@@ -1,13 +1,17 @@
 import { syncAll, type Calendar } from "./calendar";
 import { runDormancy } from "./dormancy";
+import { purgeTombstones } from "./memos";
+import { purgeXCache } from "./xpost";
 
 /** 毎日の処理を動かす Cron。wrangler.toml の triggers と同じ文字列にする。 */
 export const DAILY_CRON = "0 18 * * *";
 
-/** 毎日の Cron で動かす処理。寝かせの後に、カレンダーの取りこぼしを拾う。 */
+/** 毎日の Cron で動かす処理。寝かせの後に、カレンダーの取りこぼしを拾い、メモの削除の印と X のキャッシュを掃除する。 */
 export async function runDaily(env: Env, now: Date, calendar: Calendar | null): Promise<void> {
   await runDormancy(env.DB, now, dormantDays(env));
   if (calendar) await syncAll(env.DB, calendar, now);
+  await purgeTombstones(env.DB, now.getTime());
+  await purgeXCache(env.DB, now.getTime());
 }
 
 function dormantDays(env: Env): number {

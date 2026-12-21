@@ -22,6 +22,12 @@ database_name = "jottoss"
 database_id = "6270c13a-927d-481e-9a80-8b3a48cbe64a"
 migrations_dir = "migrations"
 
+# メモ（Inbox）の添付の実体。本番の前に wrangler r2 bucket create jottoss-attachments で作る。
+# バケットは公開しない。添付は Access を通った /api/attachments からだけ読む。
+[[r2_buckets]]
+binding = "FILES"
+bucket_name = "jottoss-attachments"
+
 # 投入したタスクへのタグの提案に Workers AI を使う。使った分だけ課金される（無料枠あり）。
 [ai]
 binding = "AI"

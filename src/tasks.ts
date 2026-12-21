@@ -68,19 +68,35 @@ export function toTask<R extends TaskRow>(row: R): Omit<R, TagLists> & Record<Ta
   return { ...row, tags: JSON.parse(row.tags) as string[], suggested_tags: JSON.parse(row.suggested_tags) as string[] };
 }
 
-/** id は端末が決めたものを使える。送り直しで同じタスクを2件作らないためである。 */
-export async function createTask(db: D1Database, fields: TaskFields, tags: string[], now: Date, id = newId(now)): Promise<Task> {
+/**
+ * id は端末が決めたものを使える。送り直しで同じタスクを2件作らないためである。
+ * sourceMemoId は「ToDoにする」で作ったときの元のメモ。
+ */
+export async function createTask(
+  db: D1Database,
+  fields: TaskFields,
+  tags: string[],
+  now: Date,
+  id = newId(now),
+  sourceMemoId: string | null = null,
+): Promise<Task> {
   const at = now.toISOString();
   await db.batch([
     db
       .prepare(
-        "INSERT INTO task (id, title, memo, status, hard_due, soft_target, project_id, last_touched_at, created_at, updated_at) VALUES (?, ?, ?, 'active', ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO task (id, title, memo, status, hard_due, soft_target, project_id, source_memo_id, last_touched_at, created_at, updated_at) VALUES (?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?)",
       )
-      .bind(id, fields.title, fields.memo, fields.hard_due, fields.soft_target, fields.project_id, at, at, at),
+      .bind(id, fields.title, fields.memo, fields.hard_due, fields.soft_target, fields.project_id, sourceMemoId, at, at, at),
     eventStatement(db, { kind: "created", task_id: id, at }),
     ...retagStatements(db, "task", id, tags, now),
   ]);
   return (await getTask(db, id))!;
+}
+
+/** メモから「ToDoにする」で作ったタスク。無ければ null。 */
+export async function findTaskFromMemo(db: D1Database, memoId: string): Promise<Task | null> {
+  const id = await db.prepare("SELECT id FROM task WHERE source_memo_id = ? ORDER BY created_at LIMIT 1").bind(memoId).first<string>("id");
+  return id ? getTask(db, id) : null;
 }
 
 /**

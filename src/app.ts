@@ -10,10 +10,14 @@ import { mcpServer, type CallApi } from "./mcp";
 import { suggestForNewTask, type Suggester } from "./suggest";
 import { sortTask, weeklyReview } from "./review";
 import { subscribe, unsubscribe, type Subscription } from "./notify";
+import { memoRoutes } from "./memo-routes";
+import { getMemo, listMemos } from "./memos";
+import { fxTwitter, type PostSource } from "./xpost";
 import { vapidPublicKey } from "./webpush";
 import {
   countTasks,
   createTask,
+  findTaskFromMemo,
   getTask,
   listTasks,
   resolveSuggestion,
@@ -32,6 +36,8 @@ export type Deps = {
   suggester: (env: Env) => Suggester | null;
   /** ハード期限を書き込むカレンダー。null なら同期しない。 */
   calendar: (env: Env) => Calendar | null;
+  /** X のポストを読む手段。テストで差し替える。省くと FxTwitter に問い合わせる。 */
+  xSource?: PostSource;
 };
 
 export function createApp(deps: Deps) {
@@ -148,6 +154,40 @@ export function createApp(deps: Deps) {
     return c.json(sorted);
   });
 
+  // メモ（Inbox）。端末の同期、添付、Web と Claude のメモの API、X のポストの読み取り。
+  app.route("/api", memoRoutes({ now: () => deps.now().getTime(), xSource: deps.xSource ?? fxTwitter() }));
+
+  // 「ToDoにする」。メモから元のメモの id を持つタスクを作る。メモはそのまま残す。
+  // 同じメモから2回呼んでも、最初に作ったタスクを返す。
+  app.post("/api/memos/:id/task", async (c) => {
+    const memo = await getMemo(c.env.DB, c.req.param("id"));
+    if (!memo || memo.deletedAt != null) return c.json({ error: "メモがない" }, 404);
+    const made = await findTaskFromMemo(c.env.DB, memo.id);
+    if (made) return c.json({ task: made, created: false });
+    const body = await readJson(c.req.raw);
+    if (body.title !== undefined && typeof body.title !== "string") return c.json({ error: "title は文字列で指定する" }, 400);
+    const text = memo.body.trim();
+    const title = (typeof body.title === "string" ? body.title.trim() : "") || firstLine(text);
+    if (!title) return c.json({ error: "本文の無いメモは、title を指定する" }, 400);
+    const fields: TaskFields = { title, memo: text === title || text === "" ? null : text, hard_due: null, soft_target: null, project_id: null };
+    const now = deps.now();
+    const task = await createTask(c.env.DB, fields, [], now, undefined, memo.id);
+    const suggester = deps.suggester(c.env);
+    if (suggester) c.executionCtx.waitUntil(suggestForNewTask(c.env.DB, suggester, task, now));
+    return c.json({ task, created: true }, 201);
+  });
+
+  // メモとタスクを1つの語で探す。タスクはタイトル、メモは本文の部分一致で、状態に関係なく返す。
+  app.get("/api/search", async (c) => {
+    const q = c.req.query("q")?.trim();
+    if (!q) return c.json({ error: "q が要る" }, 400);
+    const [tasks, memos] = await Promise.all([
+      listTasks(c.env.DB, { status: null, q, project: null, tag: null, suggested: false }),
+      listMemos(c.env.DB, { view: "all", q, limit: 50 }),
+    ]);
+    return c.json({ tasks, memos });
+  });
+
   // 週次レビューの通知。ブラウザは公開鍵で購読を作り、その購読をここに登録する。
   app.get("/api/push/key", (c) => {
     if (!c.env.VAPID_KEY) return c.json({ error: "通知の鍵を設定していない" }, 503);
@@ -205,6 +245,12 @@ async function readJson(req: Request): Promise<Body> {
 }
 
 const NO_TASK = "タスクが見つからない";
+
+/** 本文の最初の空でない行。タスクのタイトルに使うので、長すぎる行は切る。 */
+function firstLine(text: string): string {
+  const line = text.split("\n").map((l) => l.trim()).find((l) => l !== "") ?? "";
+  return line.length > 100 ? `${line.slice(0, 100)}…` : line;
+}
 const NO_PROJECT = "project_id のプロジェクトが見つからない";
 
 /** id が指すプロジェクトが無いとき true。null と未指定は「未分類」なので false。 */

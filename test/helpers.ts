@@ -4,6 +4,7 @@ import { createApp, type Deps } from "../src/app";
 import worker from "../src/index";
 import type { Calendar } from "../src/calendar";
 import type { Suggester } from "../src/suggest";
+import type { PostSource } from "../src/xpost";
 
 type Json = Record<string, any>;
 export type Reply = { status: number; body: Json };
@@ -13,7 +14,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 // API を外から叩く利用者の視点で、時計と乱数だけを差し替えたアプリを作る。
 export function jottoss(
   start: string,
-  options: { env?: Partial<Env>; accessKeys?: Deps["accessKeys"]; suggester?: Suggester; calendar?: Calendar } = {},
+  options: { env?: Partial<Env>; accessKeys?: Deps["accessKeys"]; suggester?: Suggester; calendar?: Calendar; xSource?: PostSource } = {},
 ) {
   let now = new Date(start);
   let random = () => 0.5;
@@ -23,6 +24,8 @@ export function jottoss(
     accessKeys: options.accessKeys,
     suggester: () => options.suggester ?? null,
     calendar: () => options.calendar ?? null,
+    // テストは外に問い合わせない。X のポストを読むテストは偽物を渡す。
+    xSource: options.xSource ?? (async () => ({ kind: "failed", message: "テストでは X を読まない" })),
   });
   const bindings = { ...env, ...options.env };
   // 応答の後に動く処理（waitUntil）。settle で終わるのを待つ。
@@ -49,6 +52,11 @@ export function jottoss(
   }
 
   return {
+    /** 今の時刻（Unix 時刻のミリ秒）。メモの日時と比べる。 */
+    nowMs: () => now.getTime(),
+    advanceSeconds(seconds: number) {
+      now = new Date(now.getTime() + seconds * 1000);
+    },
     setNow(iso: string) {
       now = new Date(iso);
     },
