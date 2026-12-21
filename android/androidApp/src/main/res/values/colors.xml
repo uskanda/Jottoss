@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Values from docs/design-system.md. Change them there first. -->
+<resources>
+    <color name="widget_surface">#FFFFFDF8</color>
+    <color name="widget_primary">#FF476B5A</color>
+    <color name="widget_accent">#FFE3ECE6</color>
+    <color name="surface">#FFF6F4EF</color>
+    <color name="scrim">#992B2A27</color>
+    <!-- The brand colour: the app icon only, never a button. -->
+    <color name="brand">#FFF2583E</color>
+</resources>

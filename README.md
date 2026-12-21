@@ -43,15 +43,16 @@ Jottossは、続けることを最優先にした個人用のToDoアプリであ
 決定の一覧は [plans/phase2-projects-tags/decisions.md](plans/phase2-projects-tags/decisions.md) にある。
 
 フェーズ3では、Quik（スマホのクイックメモ）のメモを Jottoss に入れ、メモとタスクを1か所にまとめる。
-段階1（サーバー）を実装した。本番にはまだ出していない。決定は [plans/phase3-memos/decisions.md](plans/phase3-memos/decisions.md) にある。
+段階1（サーバー）と段階2（Android）を実装した。本番にはまだ出していない。
+決定は[段階1](plans/phase3-memos/decisions.md)と[段階2](plans/phase3-memos/stage2-android.md)の計画にある。
 
 | 機能 | 状態 |
 | --- | --- |
-| メモ（Inbox）の保存と、Quik のアプリとの同期（`/api/sync`、添付は R2） | 実装した。本番にはまだ出していない |
+| メモ（Inbox）の保存と、Android のアプリとの同期（`/api/sync`、添付は R2） | 実装した。本番にはまだ出していない |
 | X のポストの読み取り（FxTwitter） | 実装した |
 | 「ToDoにする」（メモから、元のメモを指すタスクを作る） | 実装した（API・MCP） |
 | メモとタスクの横断の検索 | 実装した（API・MCP） |
-| Android のアプリ（Quik を土台に、名前を Jottoss にする） | 段階2。まだ |
+| Android のアプリ（記録・Inbox・今やる・探すの4つのタブ） | 実装した。実機にはまだ入れていない |
 | PWA へのメモの画面の取り込み | 段階3。まだ |
 
 ## 開発
@@ -79,6 +80,7 @@ make web-dev  # 画面を直しながら見る。make dev を動かしたまま�
 | `src/mcp.ts` | MCP サーバーのツール。REST API を同じ Worker の中で呼ぶ |
 | `src/memos.ts`、`src/memo-routes.ts` | メモ（Inbox）の保存と API。Quik のサーバーから引き継いだ。型は `src/memo-contract.ts` |
 | `src/xpost.ts` | X のポストを FxTwitter で読む |
+| `android/` | Android アプリ。ビルドと確かめ方は [android/README.md](android/README.md)、振る舞いは [docs/android.md](docs/android.md) にある |
 | `cli/jt.ts` | CLI |
 | `test/` | API を通したテスト |
 
@@ -190,7 +192,7 @@ Claude のアプリ（Web・デスクトップ・モバイル）のカスタム�
 
 Workers AI は、Worker と同じアカウントで使える。API キーや Secret の追加は要らない。
 
-### メモ（Inbox）を本番に出し、Quik のアプリをつなぐ
+### メモ（Inbox）を本番に出し、Android のアプリをつなぐ
 
 1. `npx wrangler whoami` で本番のアカウントにログインしていることを確かめてから、添付の置き場所を作る。
    ```sh
@@ -199,8 +201,9 @@ Workers AI は、Worker と同じアカウントで使える。API キーや Sec
 2. 「本番に出す」の手順で `make deploy` する。`migrations/0005` が当たり、メモの表とタスクの `source_memo_id` が増える。
 3. スマホ用の Service Token を Zero Trust で発行し、Jottoss の Access のアプリの Service Auth のポリシーに足す。
    CLI と別のトークンにしておくと、スマホを無くしたときにそれだけを失効できる。
-4. Quik のアプリの設定 > 同期で、サーバーの URL を `https://jottoss.uskan.dev` に、Service Token をスマホ用のものに替える。
-5. 同じ設定画面の「保持期間」を365日にする。今のアプリは、保持期間を過ぎたアーカイブのメモを消すと、その削除をサーバーへ送るためである（段階2で直す）。
+4. [android/README.md](android/README.md) の手順で、Jottoss のアプリを今の Quik のアプリに上書きで入れる。メモと設定はそのまま残る。
+5. アプリのメニュー > 同期で、サーバーの URL を `https://jottoss.uskan.dev` に、Service Token をスマホ用のものに替える。
+   古い Quik のアプリのままつなぐと、保持期間を過ぎたアーカイブのメモがサーバーからも消える。先にアプリを入れ替える。
 6. 「今すぐ同期」の後、`jt memo` か Claude の `list_memos` で、スマホのメモが見えることを確かめる。
 
 ### Googleカレンダー同期を設定する

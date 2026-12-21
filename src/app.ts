@@ -8,7 +8,7 @@ import { listTags } from "./tags";
 import { syncAll, syncTask, type Calendar } from "./calendar";
 import { mcpServer, type CallApi } from "./mcp";
 import { suggestForNewTask, type Suggester } from "./suggest";
-import { sortTask, weeklyReview } from "./review";
+import { reviewPending, sortTask, weeklyReview } from "./review";
 import { subscribe, unsubscribe, type Subscription } from "./notify";
 import { memoRoutes } from "./memo-routes";
 import { getMemo, listMemos } from "./memos";
@@ -140,6 +140,9 @@ export function createApp(deps: Deps) {
   });
 
   app.get("/api/tags", async (c) => c.json({ tags: await listTags(c.env.DB) }));
+
+  // 今週見直すものがあるか。GET /api/review と違い、対象を選ばない。端末の「今やる」が帯を出すかを決めるのに使う。
+  app.get("/api/review/pending", async (c) => c.json({ pending: await reviewPending(c.env.DB, deps.now()) }));
 
   app.get("/api/review", async (c) => c.json(await weeklyReview(c.env.DB, deps.now(), deps.random)));
 
