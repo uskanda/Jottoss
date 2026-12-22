@@ -121,12 +121,31 @@ Googleカレンダー同期の値は、`wrangler.toml` ではなく Worker の S
 alias jt="node ~/Apps/jottoss/cli/jt.ts"
 ```
 
-設定は `~/.config/jottoss/config.json` に置く。
-環境変数 `JOTTOSS_CONFIG` で別のファイルを指定できる。
+接続先は、1Passwordの保管庫`aimac`の項目`jottoss`から`op`で読む。mac-serverの定期実行と同じ項目である。
+
+| 欄 | 中身 |
+| --- | --- |
+| `JOTTOSS_URL` | `https://jottoss.uskan.dev` |
+| `JOTTOSS_CLIENT_ID` | Service Token の Client ID |
+| `JOTTOSS_CLIENT_SECRET` | Service Token の Client Secret |
+
+`op`は1Passwordのアプリの設定でCLIとの連携を有効にして使う。1回の`jt`で`op`を1回呼ぶ。
+解錠の確認は、端末ごとに、使わない時間が10分続くまで有効である。
+TTYの無いプロセス（エージェントのコマンドなど）では、呼ぶたびに確認を求められることがある。
+60秒待っても解錠されなければ、`jt`は失敗して終わる。
+
+次のものがあれば、1Passwordより先に使う（上ほど先）。
+
+1. 環境変数`JOTTOSS_URL`（と`JOTTOSS_CLIENT_ID`、`JOTTOSS_CLIENT_SECRET`）。`op run`やmac-serverのenvファイルから渡すときに使う。
+2. 環境変数`JOTTOSS_CONFIG`で指した設定ファイル。読めなければ失敗する。
+3. `~/.config/jottoss/config.json`。ローカルの`make dev`に向けるときは、URLだけを書く。
 
 ```json
-{ "url": "https://jottoss.uskan.dev", "clientId": "<Service Token の Client ID>", "clientSecret": "<Client Secret>" }
+{ "url": "http://localhost:8787" }
 ```
+
+以前のService Tokenを書いた`config.json`が残っていると、1Passwordより先にそちらを読む。
+項目`jottoss`を作って`jt ls`が通ることを確かめてから、`rm ~/.config/jottoss/config.json`で消す。
 
 ローカルの `wrangler dev` に向けるときは `{"url": "http://localhost:8787"}` だけでよい。
 | コマンド | 用途 |
@@ -259,4 +278,4 @@ Google 側の操作は本人が行う。
 5. CLI 用の Service Token を発行し、同じアプリに、アクションが Service Auth のポリシーで許可する。
    Allow のポリシーに Service Token を入れても、ログイン画面に飛ばされる。
 6. `wrangler.toml` の `ACCESS_TEAM_DOMAIN` と `ACCESS_AUD` を設定し、もう一度 `make deploy` する。
-7. Service Token を `~/.config/jottoss/config.json` に置き、`jt ls` が通ることを確かめる。
+7. Service Token を1Passwordの保管庫`aimac`の項目`jottoss`に入れ、`jt ls` が通ることを確かめる。

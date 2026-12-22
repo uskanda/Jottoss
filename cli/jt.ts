@@ -1,11 +1,8 @@
 #!/usr/bin/env node
 // jt: Jottoss の CLI。Node 24 の型除去でそのまま動くよう、消せる型注釈だけを使う。
-import { readFile } from "node:fs/promises";
-import { homedir } from "node:os";
-import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
+import { type Config, ConfigError, loadConfig, nodeDeps } from "./config.ts";
 
-type Config = { url: string; clientId?: string; clientSecret?: string };
 type Task = {
   id: string;
   title: string;
@@ -56,8 +53,11 @@ const USAGE = `使い方:
   jt memo find <語>              アーカイブも含めて本文で探す
   jt memo task <id> [--title 文] メモからタスクを作る（メモは残る。同じメモからは1つだけ）
 
-設定: ~/.config/jottoss/config.json に {"url": "...", "clientId": "...", "clientSecret": "..."} を置く。
-環境変数 JOTTOSS_CONFIG で設定ファイルの場所を変えられる。`;
+接続先: 1Password の保管庫 aimac の項目 jottoss（欄 JOTTOSS_URL、JOTTOSS_CLIENT_ID、JOTTOSS_CLIENT_SECRET）を op で読む。
+次のものがあれば、そちらを先に使う（上ほど先）。
+  環境変数 JOTTOSS_URL（と JOTTOSS_CLIENT_ID、JOTTOSS_CLIENT_SECRET）
+  環境変数 JOTTOSS_CONFIG で指した設定ファイル
+  ~/.config/jottoss/config.json（例: ローカル開発用の {"url": "http://localhost:8787"}）`;
 
 const STATUS_LABEL: Record<string, string> = {
   active: "",
@@ -68,20 +68,6 @@ const STATUS_LABEL: Record<string, string> = {
 };
 
 class CliError extends Error {}
-
-async function loadConfig(): Promise<Config> {
-  const path = process.env.JOTTOSS_CONFIG ?? join(homedir(), ".config", "jottoss", "config.json");
-  let config: unknown;
-  try {
-    config = JSON.parse(await readFile(path, "utf8"));
-  } catch {
-    throw new CliError(`設定ファイルを読めない: ${path}\n\n${USAGE}`);
-  }
-  if (typeof config !== "object" || config === null || typeof (config as Config).url !== "string") {
-    throw new CliError(`設定ファイルに url が無い: ${path}`);
-  }
-  return config as Config;
-}
 
 async function api<T>(config: Config, method: string, path: string, body?: unknown): Promise<T> {
   const headers: Record<string, string> = { accept: "application/json" };
@@ -457,10 +443,10 @@ async function main(argv: string[]) {
   };
   const run = commands[command];
   if (!run) throw new CliError(`知らないコマンド: ${command}\n\n${USAGE}`);
-  await run(await loadConfig(), args);
+  await run(await loadConfig(nodeDeps), args);
 }
 
 main(process.argv.slice(2)).catch((error: unknown) => {
-  console.error(error instanceof CliError ? error.message : error);
+  console.error(error instanceof CliError || error instanceof ConfigError ? error.message : error);
   process.exitCode = 1;
 });
