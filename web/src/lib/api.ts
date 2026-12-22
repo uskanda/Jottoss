@@ -13,7 +13,7 @@ import type {
   WeeklyReview,
 } from "./types";
 
-/** 画面で利用者に見せてよい失敗。reload はログインし直しが要るとき、offline は通信できないとき。 */
+/** 画面で利用者に見せてよい失敗。reload はログインし直しが要るとき、offline は通信できないかサーバーが一時的に失敗したとき（後で送り直せる）。 */
 export class UiError extends Error {
   readonly reload: boolean;
   readonly offline: boolean;
@@ -26,7 +26,8 @@ export class UiError extends Error {
 
 /**
  * API を呼ぶ。Access のログインが切れていると、JSON ではなくログイン画面へのリダイレクトが返る。
- * リダイレクトを追わずに受け、JSON でなければログイン切れとして扱う。
+ * リダイレクトを追わずに受け、リダイレクトだけをログイン切れとして扱う。
+ * サーバーの失敗は JSON で返る。それ以外の JSON でない応答（Cloudflare の障害ページなど）は、一時的な失敗として扱う。
  */
 export async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   return send<T>(method, path, body === undefined ? {} : { type: "application/json", body: JSON.stringify(body) });
@@ -39,11 +40,16 @@ async function send<T>(method: string, path: string, { type, body }: { type?: st
   } catch {
     throw new UiError("通信できませんでした。電波の良いところで、もう一度試してください。", { offline: true });
   }
-  if (!(res.headers.get("content-type") ?? "").includes("application/json")) {
+  if (res.type === "opaqueredirect" || (res.status >= 300 && res.status < 400)) {
     throw new UiError("ログインが切れたようです。再読み込みしてください。", { reload: true });
   }
+  // サーバー側の失敗（5xx）は一時的なものとして、通信できないときと同じく送信待ちに残して後で送り直す。
+  const retry = res.status >= 500;
+  if (!(res.headers.get("content-type") ?? "").includes("application/json")) {
+    throw new UiError(`サーバーが応答できませんでした (${res.status})。少し待ってから、もう一度試してください。`, { offline: true });
+  }
   const data = (await res.json()) as T & { error?: string };
-  if (!res.ok) throw new UiError(data.error ?? `うまくいきませんでした (${res.status})`);
+  if (!res.ok) throw new UiError(data.error ?? `うまくいきませんでした (${res.status})`, { offline: retry });
   return data;
 }
 
