@@ -53,11 +53,12 @@ const USAGE = `使い方:
   jt memo find <語>              アーカイブも含めて本文で探す
   jt memo task <id> [--title 文] メモからタスクを作る（メモは残る。同じメモからは1つだけ）
 
-接続先: 1Password の保管庫 aimac の項目 jottoss（欄 JOTTOSS_URL、JOTTOSS_CLIENT_ID、JOTTOSS_CLIENT_SECRET）を op で読む。
-次のものがあれば、そちらを先に使う（上ほど先）。
+接続先: 次の順に探す（正は 1Password の保管庫 aimac の項目 jottoss）。
   環境変数 JOTTOSS_URL（と JOTTOSS_CLIENT_ID、JOTTOSS_CLIENT_SECRET）
   環境変数 JOTTOSS_CONFIG で指した設定ファイル
-  ~/.config/jottoss/config.json（例: ローカル開発用の {"url": "http://localhost:8787"}）`;
+  ~/.config/jottoss/config.json（例: ローカル開発用の {"url": "http://localhost:8787"}）
+  ~/.config/jottoss/env（mac-server の deploy が 1Password から書く）
+  op で 1Password を直接読む`;
 
 const STATUS_LABEL: Record<string, string> = {
   active: "",

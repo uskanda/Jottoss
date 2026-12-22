@@ -28,7 +28,9 @@ const FIELDS = ["JOTTOSS_URL", "JOTTOSS_CLIENT_ID", "JOTTOSS_CLIENT_SECRET"] as 
  * 1. 環境変数 JOTTOSS_URL（と JOTTOSS_CLIENT_ID、JOTTOSS_CLIENT_SECRET）。`op run` や mac-server の env ファイル向け。
  * 2. JOTTOSS_CONFIG で指したファイル。読めなければ失敗する。
  * 3. ~/.config/jottoss/config.json があれば、それ。ローカルの wrangler dev に向ける url だけの設定に使う。
- * 4. 1Password（`op item get jottoss --vault aimac`）。1回の呼び出しで3つの欄を読む。
+ * 4. ~/.config/jottoss/env があれば、それ。mac-server の deploy が 1Password から書く（KEY=VALUE）。
+ * 5. 1Password（`op item get jottoss --vault aimac`）。1回の呼び出しで3つの欄を読む。
+ *    mac-server の無いマシン向け。解錠の確認が要るので、自動実行では止まりうる。
  */
 export async function loadConfig(deps: ConfigDeps): Promise<Config> {
   const { env } = deps;
@@ -43,6 +45,9 @@ export async function loadConfig(deps: ConfigDeps): Promise<Config> {
   const defaultPath = join(deps.home, ".config", "jottoss", "config.json");
   const text = await deps.readFile(defaultPath);
   if (text !== null) return parseFile(defaultPath, text);
+  const envPath = join(deps.home, ".config", "jottoss", "env");
+  const envText = await deps.readFile(envPath);
+  if (envText !== null) return parseEnvFile(envPath, envText);
   return fromOnePassword(deps);
 }
 
@@ -64,6 +69,20 @@ function parseFile(path: string, text: string): Config {
     throw new ConfigError(`設定ファイルに url が無い: ${path}`);
   }
   return config as Config;
+}
+
+/** mac-server の bin/with-env と同じ KEY=VALUE の書式。空行と # の行は飛ばす。 */
+function parseEnvFile(path: string, text: string): Config {
+  const values = new Map<string, string>();
+  for (const line of text.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (trimmed === "" || trimmed.startsWith("#")) continue;
+    const eq = trimmed.indexOf("=");
+    if (eq > 0) values.set(trimmed.slice(0, eq).trim(), trimmed.slice(eq + 1));
+  }
+  const url = values.get("JOTTOSS_URL");
+  if (!url) throw new ConfigError(`${path} に JOTTOSS_URL の行が無い`);
+  return withSecrets(url, values.get("JOTTOSS_CLIENT_ID"), values.get("JOTTOSS_CLIENT_SECRET"));
 }
 
 async function fromOnePassword(deps: ConfigDeps): Promise<Config> {
