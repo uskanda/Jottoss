@@ -5,6 +5,7 @@ import { type ConfigDeps, ConfigError, loadConfig } from "./config.ts";
 
 const HOME = "/home/me";
 const DEFAULT_FILE = `${HOME}/.config/jottoss/config.json`;
+const ENV_FILE = `${HOME}/.config/jottoss/env`;
 
 type OpCall = string[];
 
@@ -76,4 +77,28 @@ test("1Password から読めなければ、秘密の値を出さずに理由と�
 test("項目に JOTTOSS_URL が無ければ失敗する", async () => {
   const d = deps({ op: () => ({ ok: true, stdout: JSON.stringify([{ label: "JOTTOSS_URL", value: "" }]) }) });
   await assert.rejects(loadConfig(d), (e) => e instanceof ConfigError && e.message.includes("JOTTOSS_URL"));
+});
+
+test("mac-server の deploy が書く env ファイルがあれば、それを使い 1Password を見ない", async () => {
+  const d = deps({
+    files: {
+      [ENV_FILE]: "# deploy が書く\nJOTTOSS_URL=https://envfile.example\nJOTTOSS_CLIENT_ID=fid\nJOTTOSS_CLIENT_SECRET=fsecret\n",
+    },
+    op: () => ({ ok: true, stdout: opItem }),
+  });
+  assert.deepEqual(await loadConfig(d), { url: "https://envfile.example", clientId: "fid", clientSecret: "fsecret" });
+  assert.equal(d.opCalls.length, 0);
+});
+
+test("url だけの config.json は env ファイルより先に使う（ローカル開発に向けるため）", async () => {
+  const d = deps({
+    files: { [DEFAULT_FILE]: JSON.stringify({ url: "http://localhost:8787" }), [ENV_FILE]: "JOTTOSS_URL=https://envfile.example\n" },
+  });
+  assert.deepEqual(await loadConfig(d), { url: "http://localhost:8787" });
+});
+
+test("env ファイルに JOTTOSS_URL が無ければ失敗し、1Password に回らない", async () => {
+  const d = deps({ files: { [ENV_FILE]: "JOTTOSS_CLIENT_ID=fid\n" }, op: () => ({ ok: true, stdout: opItem }) });
+  await assert.rejects(loadConfig(d), (e) => e instanceof ConfigError && e.message.includes(ENV_FILE));
+  assert.equal(d.opCalls.length, 0);
 });
