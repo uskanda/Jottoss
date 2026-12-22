@@ -42,6 +42,12 @@ export type Deps = {
 
 export function createApp(deps: Deps) {
   const app = new Hono<{ Bindings: Env }>();
+  // 画面は JSON でない応答をログイン切れと見なす。失敗も JSON で返し、ログインし直しを求めないようにする。
+  app.notFound((c) => c.json({ error: "そのような API は無い" }, 404));
+  app.onError((err, c) => {
+    console.error(err);
+    return c.json({ error: "サーバーで処理に失敗した。少し待ってから、もう一度試す" }, 500);
+  });
   app.use("/api/*", accessAuth(deps.accessKeys));
   app.use("/mcp", accessAuth(deps.accessKeys));
 
