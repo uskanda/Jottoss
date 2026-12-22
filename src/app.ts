@@ -1,7 +1,7 @@
 import { createMcpHandler } from "@modelcontextprotocol/server";
 import { Hono, type Context } from "hono";
 import { accessAuth, type AccessKeys } from "./auth";
-import { isTaskStatus, type TaskFields } from "./domain/task";
+import { isTaskStatus, type Operator, type TaskFields } from "./domain/task";
 import { isReviewAction } from "./domain/review";
 import { createProject, getProject, isProjectStatus, listProjects, updateProject, type ProjectChange } from "./projects";
 import { listTags } from "./tags";
@@ -59,7 +59,7 @@ export function createApp(deps: Deps) {
     if (sent) return c.json({ task: sent });
     if (await missingProject(c.env.DB, parsed.fields.project_id)) return c.json({ error: NO_PROJECT }, 400);
     const now = deps.now();
-    const task = await createTask(c.env.DB, parsed.fields, parsed.tags, now, parsed.id);
+    const task = await createTask(c.env.DB, parsed.fields, parsed.tags, now, parsed.id, null, operator(c));
     // 本人がタグを付けて入れたものは、整理が済んでいるので提案しない。
     const suggester = parsed.tags.length === 0 ? deps.suggester(c.env) : null;
     if (suggester) c.executionCtx.waitUntil(suggestForNewTask(c.env.DB, suggester, task, now));
@@ -89,7 +89,7 @@ export function createApp(deps: Deps) {
     const task = await getTask(c.env.DB, c.req.param("id"));
     if (!task) return c.json({ error: NO_TASK }, 404);
     if (await missingProject(c.env.DB, change.fields.project_id)) return c.json({ error: NO_PROJECT }, 400);
-    const updated = await updateTask(c.env.DB, task, change, "user", deps.now());
+    const updated = await updateTask(c.env.DB, task, change, "user", deps.now(), operator(c));
     if (!updated) return c.json({ error: `${task.status} から ${change.status} へは変えられない` }, 409);
     syncLater(c, task.id);
     return c.json({ task: updated });
@@ -144,14 +144,14 @@ export function createApp(deps: Deps) {
   // 今週見直すものがあるか。GET /api/review と違い、対象を選ばない。端末の「今やる」が帯を出すかを決めるのに使う。
   app.get("/api/review/pending", async (c) => c.json({ pending: await reviewPending(c.env.DB, deps.now()) }));
 
-  app.get("/api/review", async (c) => c.json(await weeklyReview(c.env.DB, deps.now(), deps.random)));
+  app.get("/api/review", async (c) => c.json(await weeklyReview(c.env.DB, deps.now(), deps.random, operator(c))));
 
   app.post("/api/review/:id", async (c) => {
     const { action } = await readJson(c.req.raw);
     if (!isReviewAction(action)) return c.json({ error: "action は keep / someday / drop のどれかにする" }, 400);
     const task = await getTask(c.env.DB, c.req.param("id"));
     if (!task) return c.json({ error: NO_TASK }, 404);
-    const sorted = await sortTask(c.env.DB, task, action, deps.now());
+    const sorted = await sortTask(c.env.DB, task, action, deps.now(), operator(c));
     if (!sorted) return c.json({ error: `${task.status} のタスクは仕分けられない` }, 409);
     syncLater(c, task.id);
     return c.json(sorted);
@@ -174,7 +174,7 @@ export function createApp(deps: Deps) {
     if (!title) return c.json({ error: "本文の無いメモは、title を指定する" }, 400);
     const fields: TaskFields = { title, memo: text === title || text === "" ? null : text, hard_due: null, soft_target: null, project_id: null };
     const now = deps.now();
-    const task = await createTask(c.env.DB, fields, [], now, undefined, memo.id);
+    const task = await createTask(c.env.DB, fields, [], now, undefined, memo.id, operator(c));
     const suggester = deps.suggester(c.env);
     if (suggester) c.executionCtx.waitUntil(suggestForNewTask(c.env.DB, suggester, task, now));
     return c.json({ task, created: true }, 201);
@@ -220,7 +220,7 @@ export function createApp(deps: Deps) {
 
   // Claude などの MCP クライアントの入口（Streamable HTTP）。ツールは上の API を同じ要求の認証で呼ぶ。
   app.all("/mcp", (c) => {
-    const headers: Record<string, string> = {};
+    const headers: Record<string, string> = { [ACTOR_HEADER]: "claude" };
     const token = c.req.header("Cf-Access-Jwt-Assertion");
     if (token) headers["Cf-Access-Jwt-Assertion"] = token;
     const callApi: CallApi = async (method, path, body) => {
@@ -239,6 +239,16 @@ export function createApp(deps: Deps) {
 }
 
 // ここから下は HTTP の入力を検証してドメインの型に変える境界である。
+
+/**
+ * 操作したのが Claude かを示すヘッダー。/mcp は中で API を呼ぶときに必ず付ける。
+ * MCP と CLI は同じ Service Token を使うので、トークンでは見分けない。決定は plans/claude-actor/decisions.md にある。
+ */
+const ACTOR_HEADER = "X-Jottoss-Actor";
+
+function operator(c: Context): Operator {
+  return c.req.header(ACTOR_HEADER) === "claude" ? "claude" : "user";
+}
 
 type Body = Record<string, unknown>;
 

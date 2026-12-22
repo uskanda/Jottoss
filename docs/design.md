@@ -86,7 +86,12 @@ APIは次の表にある遷移だけを受け付け、それ以外を拒否す�
 `last_touched_at` は寝かせ判定の基準であり、本人の操作でだけ更新する。
 
 - 更新する: 編集（プロジェクトとタグの変更を含む）、状態の変更、週次レビューでの仕分け
-- 更新しない: 閲覧、Cronによる寝かせへの移動
+- 更新しない: 閲覧、Cronによる寝かせへの移動、Claude（MCP）による編集と状態の変更
+- Claude がタスクを active に戻したときだけは更新する。更新しないと、翌日の寝かせ処理ですぐ寝かせに戻るためである。
+
+Claude の操作は `task_event.actor` を `claude` にして、本人の操作と分けて記録する。
+`/mcp` は中で API を呼ぶときに `X-Jottoss-Actor: claude` を付け、API はこのヘッダーで見分ける。
+MCP と CLI は同じ Service Token を使うので、トークンでは見分けない。決定は [plans/claude-actor/decisions.md](../plans/claude-actor/decisions.md) にある。
 
 ### 寝かせ処理
 
@@ -157,7 +162,7 @@ CREATE TABLE task_event (
     CHECK (kind IN ('created','edited','status_changed','presented')),
   from_status TEXT,
   to_status TEXT,
-  actor TEXT NOT NULL CHECK (actor IN ('user','cron')),
+  actor TEXT NOT NULL CHECK (actor IN ('user','claude','cron')),  -- claude は migrations/0006 で足した
   review_week TEXT,               -- presented のときだけ。例: 2026-W51
   at TEXT NOT NULL
 );
@@ -165,10 +170,10 @@ CREATE TABLE task_event (
 
 task_event からは次の値を求める。
 
-- 今週捨てた件数: `to_status = 'dropped'` のイベントを数える
+- 今週捨てた件数: `to_status = 'dropped'` かつ `actor = 'user'` のイベントを数える。Claude が捨てたものは数えない
 - レビューの候補: 過去28日間に `presented` イベントが無いタスク
 - 今週のレビュー対象: `review_week` が今週の `presented` イベントが指すタスク
-- 使い続けたかの振り返り: 日ごとのイベント数
+- 使い続けたかの振り返り: 日ごとのイベント数。`actor` で本人と Claude を分けて数える
 
 ### フェーズ2で追加するスキーマ
 

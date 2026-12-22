@@ -125,7 +125,8 @@ it("週次レビューを MCP で見て仕分けられる", async () => {
   const review = await call("get_weekly_review");
   expect(review.data.tasks.map((t: Json) => t.title)).toEqual(["古い本を売る"]);
   const sorted = await call("sort_review_task", { id: review.data.tasks[0].id, action: "drop" });
-  expect(sorted.data.dropped_this_week).toBe(1);
+  // 今週捨てた件数は本人の操作だけを数える（plans/claude-actor/decisions.md の A4）
+  expect(sorted.data.dropped_this_week).toBe(0);
   expect((await call("get_task", { id: review.data.tasks[0].id })).data.task.status).toBe("dropped");
 });
 

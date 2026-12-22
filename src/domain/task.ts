@@ -1,8 +1,11 @@
 export const TASK_STATUSES = ["active", "dormant", "someday", "done", "dropped"] as const;
 export type TaskStatus = (typeof TASK_STATUSES)[number];
 
-/** task_event.actor に入る値。 */
-export type Actor = "user" | "cron";
+/** task_event.actor に入る値。claude は Claude が MCP で行った操作である。 */
+export type Actor = "user" | "claude" | "cron";
+
+/** 要求を送ったのが本人か Claude か。Cron の処理には使わない。 */
+export type Operator = Exclude<Actor, "cron">;
 
 export type Task = {
   id: string;
@@ -15,7 +18,7 @@ export type Task = {
   tags: string[]; // 本人が確定したタグの名前。名前の順
   suggested_tags: string[]; // 承認待ちの提案。承認するまでタグとしては数えない
   source_memo_id: string | null; // 「ToDoにする」で作ったときの元のメモ（Inbox）の id
-  last_touched_at: string; // ISO 8601 UTC。本人の操作でだけ進む
+  last_touched_at: string; // ISO 8601 UTC。本人の操作でだけ進む（Claude が active に戻したときも進む）
   created_at: string;
   updated_at: string;
 };
@@ -57,8 +60,6 @@ export const TRANSITIONS: Record<Mover, Record<TaskStatus, readonly TaskStatus[]
   },
 };
 
-const ACTOR: Record<Mover, Actor> = { user: "user", review: "user", cron: "cron" };
-
 declare const checked: unique symbol;
 
 /** 遷移表で許された状態の変更。planMove でしか作れない。 */
@@ -70,7 +71,12 @@ export type Move = {
   readonly [checked]: true;
 };
 
-export function planMove(by: Mover, task: Pick<Task, "id" | "status">, to: TaskStatus): Move | null {
+export function planMove(
+  by: Mover,
+  task: Pick<Task, "id" | "status">,
+  to: TaskStatus,
+  operator: Operator = "user",
+): Move | null {
   if (!TRANSITIONS[by][task.status].includes(to)) return null;
-  return { task_id: task.id, from: task.status, to, actor: ACTOR[by] } as Move;
+  return { task_id: task.id, from: task.status, to, actor: by === "cron" ? "cron" : operator } as Move;
 }
