@@ -3,6 +3,7 @@
 // D1 は要求をまたぐトランザクションを持たないので、読んでから書き込みを1つの batch にまとめる。
 // 利用者は1人で、端末の同期は1件ずつ送るので、読みと書きの間に別の書き込みが割り込むことは考えない。
 
+import { addTagStatements, removeTagStatements, retagStatements, sweepStatement } from "./tags";
 import { MAX_ATTACHMENT_BYTES, type AttachmentDto, type DeliveryStatus, type MemoDto, type MemoView } from "./memo-contract";
 
 /** 削除の印を残す期間。端末がこれより長く同期しないと、削除が端末に届かない。 */
@@ -25,6 +26,7 @@ type MemoRow = {
   rev: number;
 };
 
+type TagRow = { memo_id: string; name: string };
 type AttachmentRow = { id: string; memo_id: string; mime_type: string; file_name: string; size_bytes: number; stored: number };
 type DeliveryRow = {
   id: string;
@@ -60,13 +62,20 @@ export function isLocked(memo: MemoDto): boolean {
 /** `where` は memo の表への条件。添付と送信も同じ条件で引く。 */
 async function selectMemos(db: D1Database, where: string, order: string, args: Value[] = []): Promise<MemoDto[]> {
   const inMemos = `memo_id IN (SELECT id FROM memo WHERE ${where})`;
-  const [memos, attachments, deliveries] = await db.batch<MemoRow | AttachmentRow | DeliveryRow>([
+  const [memos, attachments, deliveries, tags] = await db.batch<MemoRow | AttachmentRow | DeliveryRow | TagRow>([
     db.prepare(`SELECT * FROM memo WHERE ${where} ORDER BY ${order}`).bind(...args),
     db.prepare(`SELECT * FROM memo_attachment WHERE ${inMemos} ORDER BY rowid`).bind(...args),
     db.prepare(`SELECT * FROM memo_delivery WHERE ${inMemos} ORDER BY rowid`).bind(...args),
+    db
+      .prepare(
+        `SELECT l.memo_id, tag.name FROM memo_tag l JOIN tag ON tag.id = l.tag_id
+         WHERE l.state = 'confirmed' AND l.${inMemos} ORDER BY tag.name`,
+      )
+      .bind(...args),
   ]);
   const attachmentRows = attachments!.results as AttachmentRow[];
   const deliveryRows = deliveries!.results as DeliveryRow[];
+  const tagRows = tags!.results as TagRow[];
   return (memos!.results as MemoRow[]).map((row) => ({
     id: row.id,
     body: row.body,
@@ -83,14 +92,26 @@ async function selectMemos(db: D1Database, where: string, order: string, args: V
     deliveries: deliveryRows
       .filter((d) => d.memo_id === row.id)
       .map((d) => ({ id: d.id, destinationName: d.destination_name, status: d.status, lastError: d.last_error, sentAt: d.sent_at })),
+    tags: tagRows.filter((t) => t.memo_id === row.id).map((t) => t.name),
   }));
 }
 
-export type MemoQuery = { view: MemoView | "all"; q: string | null; limit: number };
+export type MemoQuery = {
+  view: MemoView | "all";
+  q: string | null;
+  /** このタグが付いたものだけ。 */
+  tag: string | null;
+  /** このタグが付いていないものだけ。 */
+  excludeTag: string | null;
+  limit: number;
+};
+
+const HAS_TAG = `EXISTS (SELECT 1 FROM memo_tag l JOIN tag ON tag.id = l.tag_id
+  WHERE l.memo_id = memo.id AND l.state = 'confirmed' AND tag.name = ?)`;
 
 /**
  * 削除していないメモを新しい順に返す。inbox はアーカイブしていないもの、archive はアーカイブしたもの、all は両方。
- * q は本文の部分一致で、英字の大小は区別しない。
+ * q は本文の部分一致で、英字の大小は区別しない。tag と excludeTag はタグの名前で絞る。
  */
 export function listMemos(db: D1Database, query: MemoQuery): Promise<MemoDto[]> {
   const where = ["deleted_at IS NULL"];
@@ -100,6 +121,14 @@ export function listMemos(db: D1Database, query: MemoQuery): Promise<MemoDto[]> 
   if (query.q) {
     where.push("instr(lower(body), lower(?)) > 0");
     args.push(query.q);
+  }
+  if (query.tag) {
+    where.push(HAS_TAG);
+    args.push(query.tag);
+  }
+  if (query.excludeTag) {
+    where.push(`NOT ${HAS_TAG}`);
+    args.push(query.excludeTag);
   }
   // 添付と送信も同じ条件で引くので、件数の上限は id の副問い合わせで掛ける。
   const order = query.view === "archive" ? "archived_at DESC, id" : "created_at DESC, id";
@@ -188,13 +217,15 @@ export async function applyDeviceChange({ db, files }: Stores, change: MemoDto):
   await removeFiles(files, dropped);
 }
 
-/** メモに削除の印を付け、本文、添付、送信の写しを消す。 */
+/** メモに削除の印を付け、本文、添付、送信の写し、タグを消す。 */
 async function deleteMemo({ db, files }: Stores, memo: MemoDto, deletedAt: number): Promise<void> {
   await db.batch([
     bumpRev(db),
     db.prepare(`UPDATE memo SET body = '', deleted_at = ?, updated_at = ?, rev = ${REV} WHERE id = ?`).bind(deletedAt, deletedAt, memo.id),
     db.prepare("DELETE FROM memo_attachment WHERE memo_id = ?").bind(memo.id),
     db.prepare("DELETE FROM memo_delivery WHERE memo_id = ?").bind(memo.id),
+    db.prepare("DELETE FROM memo_tag WHERE memo_id = ?").bind(memo.id),
+    sweepStatement(db),
   ]);
   await removeFiles(files, memo.attachments);
 }
@@ -215,7 +246,7 @@ const LOCKED: WebError = { error: "送信を始めたメモは変えられない
 /** Web か Claude で記録する。添付は先に届いている。 */
 export async function createWebMemo(
   { db }: Stores,
-  input: { id: string; body: string; sourceApp: string | null },
+  input: { id: string; body: string; sourceApp: string | null; tags: string[] },
   now: number,
 ): Promise<WebResult> {
   const sent = await getMemo(db, input.id);
@@ -230,6 +261,7 @@ export async function createWebMemo(
          VALUES (?, ?, ?, ?, 'WEB', ?, 0, NULL, ${REV})`,
       )
       .bind(input.id, input.body, now, now, input.sourceApp),
+    ...(input.tags.length > 0 ? addTagStatements(db, "memo", input.id, input.tags, new Date(now)) : []),
   ]);
   return { memo: (await getMemo(db, input.id))! };
 }
@@ -240,11 +272,41 @@ async function editable(db: D1Database, id: string): Promise<MemoDto | WebError>
   return isLocked(memo) ? LOCKED : memo;
 }
 
-export async function editWebMemo({ db }: Stores, id: string, body: string, now: number): Promise<WebResult> {
-  const memo = await editable(db, id);
-  if ("error" in memo) return memo;
-  if (body.trim() === "" && memo.attachments.length === 0) return { error: "本文か添付が要る", status: 400 };
-  await db.batch([bumpRev(db), db.prepare(`UPDATE memo SET body = ?, updated_at = ?, rev = ${REV} WHERE id = ?`).bind(body, now, id)]);
+/** 本文とタグの変更。`tags` は付け直し。どちらか一方でよい。 */
+export type MemoEdit = { body?: string; tags?: string[] };
+
+/** 送信を始めたメモは本文を直せないが、タグは付け外しできる。タグは転送先に送るものではないからである。 */
+export async function editWebMemo({ db }: Stores, id: string, change: MemoEdit, now: number): Promise<WebResult> {
+  const memo = await getMemo(db, id);
+  if (!memo || memo.deletedAt != null) return NOT_FOUND;
+  const statements = [bumpRev(db)];
+  if (change.body !== undefined) {
+    if (isLocked(memo)) return LOCKED;
+    if (change.body.trim() === "" && memo.attachments.length === 0) return { error: "本文か添付が要る", status: 400 };
+    statements.push(db.prepare("UPDATE memo SET body = ?, updated_at = ? WHERE id = ?").bind(change.body, now, id));
+  }
+  if (change.tags) statements.push(...retagStatements(db, "memo", id, change.tags, new Date(now)));
+  // タグだけの変更でも端末に届くよう、変更の番号は進める。updatedAt は本文の競合の判定に使うので変えない。
+  statements.push(db.prepare(`UPDATE memo SET rev = ${REV} WHERE id = ?`).bind(id));
+  await db.batch(statements);
+  return { memo: (await getMemo(db, id))! };
+}
+
+/** タグを足すだけ・外すだけの変更。外のプログラムが、本人の付けたタグを知らずに印を付けるために使う。 */
+export async function tagWebMemo(
+  { db }: Stores,
+  id: string,
+  change: { add: string[]; remove: string[] },
+  now: number,
+): Promise<WebResult> {
+  const memo = await getMemo(db, id);
+  if (!memo || memo.deletedAt != null) return NOT_FOUND;
+  await db.batch([
+    bumpRev(db),
+    ...removeTagStatements(db, "memo", id, change.remove),
+    ...addTagStatements(db, "memo", id, change.add, new Date(now)),
+    db.prepare(`UPDATE memo SET rev = ${REV} WHERE id = ?`).bind(id),
+  ]);
   return { memo: (await getMemo(db, id))! };
 }
 
