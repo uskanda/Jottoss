@@ -30,7 +30,7 @@ import type { Memo, MemoTaskIds, MemoView, Task } from "@/lib/types";
 const LIMIT = 200;
 
 /**
- * Inbox。スマホや Claude から入ったメモを新しい順に出す。
+ * メモ。スマホや Claude から入ったメモを新しい順に出す。画面の表記は「メモ」で、URL と内部の名前は inbox のままにする。
  * 見るものは ?view=archive、状態の絞り込みは ?state=<状態> で、リンクで開ける。
  */
 export function InboxView() {
@@ -87,14 +87,14 @@ export function InboxView() {
   return (
     <section aria-labelledby="inbox-title">
       <PageTitle>
-        <span id="inbox-title">Inbox</span>
+        <span id="inbox-title">メモ</span>
       </PageTitle>
 
       <MemoComposer onAdded={added} />
 
       <div role="group" aria-label="見るメモ" className="flex flex-wrap gap-2 pb-2">
         <ToggleChip pressed={view === "inbox"} onClick={() => go({ view: "inbox", state: null })}>
-          Inbox
+          メモ
         </ToggleChip>
         <ToggleChip pressed={view === "archive"} onClick={() => go({ view: "archive", state: null })}>
           アーカイブ
@@ -113,7 +113,7 @@ export function InboxView() {
         </div>
       )}
 
-      <ul aria-label={view === "inbox" ? "Inbox のメモ" : "アーカイブしたメモ"}>
+      <ul aria-label={view === "inbox" ? "メモ" : "アーカイブしたメモ"}>
         {memos?.map((memo) => (
           <MemoRow
             key={memo.id}
@@ -146,7 +146,7 @@ export function InboxView() {
             ? state
               ? "この状態のメモはありません。"
               : view === "inbox"
-                ? "Inbox は空です。思いついたことは上に書いてください。"
+                ? "メモはありません。思いついたことは上に書いてください。"
                 : "アーカイブしたメモはありません。"
             : data && data.memos.length >= LIMIT
               ? `新しい${LIMIT}件を出しています。古いメモは「探す」から探せます。`

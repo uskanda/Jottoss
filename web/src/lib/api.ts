@@ -92,6 +92,8 @@ export const api = {
       type: file.type || "application/octet-stream",
       body: file,
     }),
+  /** タスクを消し、タイトルだけをメモに残す。元のメモがあれば、そのメモに戻る。取り消せない。 */
+  taskToMemo: (id: string) => request<{ memo: Memo; created: boolean }>("POST", `/api/tasks/${encodeURIComponent(id)}/memo`, {}),
   memoToTask: (id: string) => request<{ task: Task; created: boolean }>("POST", `/api/memos/${encodeURIComponent(id)}/task`, {}),
 
   search: (q: string) => request<SearchResult>("GET", `/api/search${query({ q })}`),

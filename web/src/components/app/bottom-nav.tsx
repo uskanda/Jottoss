@@ -2,12 +2,12 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { CalendarCheck, Folder, Inbox, ListTodo, Search, type LucideIcon } from "lucide-react";
+import { CalendarCheck, Folder, ListTodo, Search, StickyNote, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const TABS: { href: string; label: string; icon: LucideIcon }[] = [
   { href: "/", label: "今やる", icon: ListTodo },
-  { href: "/inbox", label: "Inbox", icon: Inbox },
+  { href: "/inbox", label: "メモ", icon: StickyNote },
   { href: "/search", label: "探す", icon: Search },
   { href: "/projects", label: "プロジェクト", icon: Folder },
   { href: "/review", label: "レビュー", icon: CalendarCheck },

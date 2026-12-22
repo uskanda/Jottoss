@@ -5,18 +5,20 @@ import { isTaskStatus, type Operator, type TaskFields } from "./domain/task";
 import { isReviewAction } from "./domain/review";
 import { createProject, getProject, isProjectStatus, listProjects, updateProject, type ProjectChange } from "./projects";
 import { listTags } from "./tags";
-import { syncAll, syncTask, type Calendar } from "./calendar";
+import { eventIdFor, syncAll, syncTask, type Calendar } from "./calendar";
 import { mcpServer, type CallApi } from "./mcp";
 import { suggestForNewTask, type Suggester } from "./suggest";
 import { reviewPending, sortTask, weeklyReview } from "./review";
 import { subscribe, unsubscribe, type Subscription } from "./notify";
 import { memoRoutes } from "./memo-routes";
-import { getMemo, listMemos } from "./memos";
+import { createWebMemo, getMemo, listMemos } from "./memos";
+import { newId } from "./domain/id";
 import { fxTwitter, type PostSource } from "./xpost";
 import { vapidPublicKey } from "./webpush";
 import {
   countTasks,
   createTask,
+  deleteTask,
   findTaskFromMemo,
   getTask,
   listTasks,
@@ -184,6 +186,35 @@ export function createApp(deps: Deps) {
     const suggester = deps.suggester(c.env);
     if (suggester) c.executionCtx.waitUntil(suggestForNewTask(c.env.DB, suggester, task, now));
     return c.json({ task, created: true }, 201);
+  });
+
+  // 「メモに戻す」。「ToDoにする」の逆で、タスクを消してタイトルだけをメモに残す。画面は先に本人に確かめる。
+  // メモから作ったタスクで元のメモが残っていれば、そのメモに戻す（新しいメモは作らない）。
+  app.post("/api/tasks/:id/memo", async (c) => {
+    const task = await getTask(c.env.DB, c.req.param("id"));
+    if (!task) return c.json({ error: "タスクがない" }, 404);
+    const source = task.source_memo_id ? await getMemo(c.env.DB, task.source_memo_id) : null;
+    const original = source && source.deletedAt == null ? source : null;
+    // 予定を先に Google から消す。消せないままタスクを消すと、予定が残り続ける。
+    const calendar = deps.calendar(c.env);
+    const linked = await c.env.DB.prepare("SELECT 1 FROM calendar_link WHERE task_id = ?").bind(task.id).first();
+    if (calendar && linked) {
+      try {
+        await calendar.remove(eventIdFor(task.id));
+      } catch (error) {
+        console.error(`カレンダーの予定を消せなかった: ${task.id}`, error);
+        return c.json({ error: "Googleカレンダーの予定を消せなかった。少し待ってから、もう一度試す" }, 502);
+      }
+    }
+    const now = deps.now();
+    let memo = original;
+    if (!memo) {
+      const made = await createWebMemo({ db: c.env.DB, files: c.env.FILES }, { id: newId(now), body: task.title, sourceApp: null }, now.getTime());
+      if ("error" in made) return c.json({ error: made.error }, made.status);
+      memo = made.memo;
+    }
+    await deleteTask(c.env.DB, task.id);
+    return c.json({ memo, created: original === null }, original ? 200 : 201);
   });
 
   // メモとタスクを1つの語で探す。タスクはタイトル、メモは本文の部分一致で、状態に関係なく返す。

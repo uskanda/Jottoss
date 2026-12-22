@@ -1,6 +1,6 @@
 "use client";
 
-import { CircleSlash } from "lucide-react";
+import { CircleSlash, StickyNote } from "lucide-react";
 import { useEffect, useId, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -32,7 +32,7 @@ export function TaskEditor({ editing, onClose }: { editing: Editing; onClose: ()
 }
 
 function EditorForm({ task, onSaved, onClose }: { task: Task; onSaved: () => void; onClose: () => void }) {
-  const { projects, showError } = useApp();
+  const { projects, showError, openMemo } = useApp();
   const id = useId();
   const [title, setTitle] = useState(task.title);
   const [memo, setMemo] = useState(task.memo ?? "");
@@ -43,6 +43,7 @@ function EditorForm({ task, onSaved, onClose }: { task: Task; onSaved: () => voi
   const [knownTags, setKnownTags] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [confirmingMemo, setConfirmingMemo] = useState(false);
 
   // 使っているタグは後から出す。読めなくても、手で打てば付けられる。
   useEffect(() => {
@@ -114,6 +115,50 @@ function EditorForm({ task, onSaved, onClose }: { task: Task; onSaved: () => voi
     }
   };
 
+  // メモに戻すのは取り消せない（タスクを消す）ので、ダイアログの中で確かめてから行う。
+  const toMemo = async () => {
+    setSaving(true);
+    try {
+      const { memo: moved } = await api.taskToMemo(task.id);
+      onClose();
+      toast("メモに戻しました", { action: { label: "開く", onClick: () => openMemo(moved.id, onSaved) } });
+      onSaved();
+    } catch (e) {
+      setError(e instanceof UiError ? e.message : "メモに戻せませんでした。もう一度試してください。");
+      if (!(e instanceof UiError)) console.error(e);
+      setSaving(false);
+    }
+  };
+
+  if (confirmingMemo) {
+    return (
+      <div className="grid gap-4">
+        <DialogHeader>
+          <DialogTitle>メモに戻しますか</DialogTitle>
+          <DialogDescription>
+            {task.source_memo_id
+              ? `「${task.title}」を消して、ToDo にする前のメモに戻します。`
+              : `「${task.title}」を消して、タイトルだけをメモに残します。`}
+            メモ欄・期限・プロジェクト・タグは消え、元に戻せません。直しかけの内容も保存しません。
+          </DialogDescription>
+        </DialogHeader>
+        {error && (
+          <p role="alert" className="text-sm text-destructive">
+            {error}
+          </p>
+        )}
+        <DialogFooter className="gap-2">
+          <Button type="button" variant="outline" disabled={saving} onClick={() => setConfirmingMemo(false)}>
+            ToDoのまま残す
+          </Button>
+          <Button type="button" variant="destructive" disabled={saving} onClick={toMemo}>
+            メモに戻す
+          </Button>
+        </DialogFooter>
+      </div>
+    );
+  }
+
   return (
     <form onSubmit={submit} autoComplete="off" className="grid gap-4">
       <DialogHeader>
@@ -183,12 +228,27 @@ function EditorForm({ task, onSaved, onClose }: { task: Task; onSaved: () => voi
       )}
 
       <DialogFooter className="gap-2">
-        {DROPPABLE.includes(task.status) && (
-          <Button type="button" variant="ghost" className="text-muted-foreground sm:mr-auto" disabled={saving} onClick={drop}>
-            <CircleSlash aria-hidden />
-            捨てる
+        <div className="flex flex-wrap gap-2 sm:mr-auto">
+          {DROPPABLE.includes(task.status) && (
+            <Button type="button" variant="ghost" className="text-muted-foreground" disabled={saving} onClick={drop}>
+              <CircleSlash aria-hidden />
+              捨てる
+            </Button>
+          )}
+          <Button
+            type="button"
+            variant="ghost"
+            className="text-muted-foreground"
+            disabled={saving}
+            onClick={() => {
+              setError(null);
+              setConfirmingMemo(true);
+            }}
+          >
+            <StickyNote aria-hidden />
+            メモに戻す
           </Button>
-        )}
+        </div>
         <Button type="button" variant="outline" onClick={onClose}>
           やめる
         </Button>
