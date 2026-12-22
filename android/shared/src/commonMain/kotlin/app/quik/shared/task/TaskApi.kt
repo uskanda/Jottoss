@@ -70,6 +70,9 @@ interface TaskApi {
         title: String?,
     ): MemoTask
 
+    /** Deletes a task and keeps only its title as a memo, or goes back to the memo it was made from. It cannot be undone. */
+    suspend fun toMemo(id: String): TaskMemo
+
     suspend fun search(query: String): SearchAnswer
 }
 
@@ -135,6 +138,11 @@ class HttpTaskApi(
         return MemoTask(answer.task, answer.created)
     }
 
+    override suspend fun toMemo(id: String): TaskMemo {
+        val answer = call(TaskMemoAnswer.serializer(), HttpMethod.Post, "/api/tasks/${id.encodeURLPathPart()}/memo", buildJsonObject {})
+        return TaskMemo(answer.memo.id, answer.created)
+    }
+
     override suspend fun search(query: String): SearchAnswer =
         call(SearchAnswer.serializer(), HttpMethod.Get, "/api/search", query = mapOf("q" to query))
 
@@ -194,6 +202,17 @@ class HttpTaskApi(
     private data class MemoTaskAnswer(
         val task: Task,
         val created: Boolean,
+    )
+
+    @Serializable
+    private data class TaskMemoAnswer(
+        val memo: MemoId,
+        val created: Boolean,
+    )
+
+    @Serializable
+    private data class MemoId(
+        val id: String,
     )
 
     @Serializable

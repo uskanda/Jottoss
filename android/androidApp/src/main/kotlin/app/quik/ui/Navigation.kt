@@ -70,7 +70,7 @@ sealed interface Screen {
         @param:DrawableRes val icon: Int,
     ) : Screen {
         CAPTURE("記録", R.drawable.ic_write),
-        INBOX("Inbox", R.drawable.ic_inbox),
+        INBOX("メモ", R.drawable.ic_inbox),
         TODAY("今やる", R.drawable.ic_todo),
         SEARCH("探す", R.drawable.ic_search),
     }

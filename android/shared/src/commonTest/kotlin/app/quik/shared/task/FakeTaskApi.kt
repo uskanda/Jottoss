@@ -89,6 +89,18 @@ class FakeTaskApi : TaskApi {
         return MemoTask(put("task-of-$memoId", name), created = true).also { fromMemos[memoId] = it.task.id }
     }
 
+    override suspend fun toMemo(id: String): TaskMemo {
+        check()
+        val task = tasks.remove(id) ?: throw TaskException(TaskFailure.SERVER, "タスクがない")
+        fromMemos.entries.firstOrNull { it.value == id }?.let { made ->
+            fromMemos.remove(made.key)
+            return TaskMemo(made.key, created = false)
+        }
+        val memoId = "memo-of-$id"
+        memos[memoId] = task.title
+        return TaskMemo(memoId, created = true)
+    }
+
     override suspend fun search(query: String): SearchAnswer {
         check()
         return found

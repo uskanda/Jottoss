@@ -38,6 +38,8 @@ data class Task(
     @SerialName("soft_target") val softTarget: String? = null,
     val tags: List<String> = emptyList(),
     @SerialName("created_at") val createdAt: String,
+    /** The memo it was made from with 「ToDoにする」, if any. */
+    @SerialName("source_memo_id") val sourceMemoId: String? = null,
 )
 
 /** What 今やる shows: the active tasks, and how many are dormant. */
@@ -65,6 +67,12 @@ data class TaskEdit(
 /** A task made from a memo; [created] is false when the memo already had one. */
 data class MemoTask(
     val task: Task,
+    val created: Boolean,
+)
+
+/** The memo a task went back to. [created] is false when it went back to the memo it was made from. */
+data class TaskMemo(
+    val memoId: String,
     val created: Boolean,
 )
 
