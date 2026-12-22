@@ -161,6 +161,10 @@ it("Claude は MCP でメモを入れ、探し、直し、タスクにできる"
   const edited = await call("edit_memo", { id: id.slice(-6), body: "自転車のチェーンを清掃する\n土曜にやる" });
   expect(edited.data.memo.body).toBe("自転車のチェーンを清掃する\n土曜にやる");
   expect((await call("edit_memo", { id: "phone-2", body: "直す" })).text).toBe("送信を始めたメモは変えられない");
+  // タグは送信を始めたメモにも付けられ、タグで絞り込める。
+  expect((await call("edit_memo", { id: "phone-2", tags: ["読む"] })).data.memo.tags).toEqual(["読む"]);
+  expect((await call("list_memos", { tag: "読む" })).data.memos.map((m: Json) => m.id)).toEqual(["phone-2"]);
+  expect((await call("add_memo", { body: "タグ付きのメモ", tags: ["読む"] })).data.memo.tags).toEqual(["読む"]);
 
   const task = await call("memo_to_task", { id });
   expect(task.data).toMatchObject({ created: true, task: { title: "自転車のチェーンを清掃する", source_memo_id: id } });

@@ -83,7 +83,9 @@ export const api = {
   getMemo: (id: string) => request<{ memo: Memo; taskId: string | null }>("GET", `/api/memos/${encodeURIComponent(id)}`),
   /** 添付は先に uploadAttachment で送ってから、同じ id でメモを作る。 */
   createMemo: (id: string, body: string) => request<{ memo: Memo }>("POST", "/api/memos", { id, body }),
-  editMemo: (id: string, body: string) => request<{ memo: Memo }>("PATCH", `/api/memos/${encodeURIComponent(id)}`, { body }),
+  /** body と tags のどちらか一方でよい。tags は付け直し。 */
+  editMemo: (id: string, change: { body?: string; tags?: string[] }) =>
+    request<{ memo: Memo }>("PATCH", `/api/memos/${encodeURIComponent(id)}`, change),
   deleteMemo: (id: string) => request<{ deleted: true }>("DELETE", `/api/memos/${encodeURIComponent(id)}`),
   removeAttachment: (memoId: string, attachmentId: string) =>
     request<{ memo: Memo }>("DELETE", `/api/memos/${encodeURIComponent(memoId)}/attachments/${encodeURIComponent(attachmentId)}`),

@@ -33,9 +33,12 @@ import {
   listMemos,
   putAttachment,
   removeWebAttachment,
+  tagWebMemo,
+  type MemoEdit,
   type MemoQuery,
   type Stores,
 } from "./memos";
+import { parseTags, TAGS_ERROR } from "./tags";
 import { taskIdsFromMemos } from "./tasks";
 import { readXPost, type PostSource } from "./xpost";
 
@@ -112,14 +115,23 @@ export function memoRoutes(deps: MemoDeps): App {
     if (sourceApp !== null && (typeof sourceApp !== "string" || sourceApp.length > 100)) {
       return c.json({ error: "sourceApp は100文字までの文字列にする" }, 400);
     }
-    const result = await createWebMemo(stores(c.env), { id: input.id, body: input.body, sourceApp }, deps.now());
+    const tags = input.tags === undefined ? [] : parseTags(input.tags);
+    if (!tags) return c.json({ error: TAGS_ERROR }, 400);
+    const result = await createWebMemo(stores(c.env), { id: input.id, body: input.body, sourceApp, tags }, deps.now());
     return "error" in result ? c.json({ error: result.error }, result.status) : c.json(result, 201);
   });
 
   api.patch("/memos/:id", async (c) => {
-    const input = await readJson(c.req.raw);
-    if (!isRecord(input) || typeof input.body !== "string") return c.json({ error: "body が要る" }, 400);
-    const result = await editWebMemo(stores(c.env), c.req.param("id"), input.body, deps.now());
+    const change = parseMemoEdit(await readJson(c.req.raw));
+    if (typeof change === "string") return c.json({ error: change }, 400);
+    const result = await editWebMemo(stores(c.env), c.req.param("id"), change, deps.now());
+    return "error" in result ? c.json({ error: result.error }, result.status) : c.json(result);
+  });
+
+  api.post("/memos/:id/tags", async (c) => {
+    const change = parseTagChange(await readJson(c.req.raw));
+    if (typeof change === "string") return c.json({ error: change }, 400);
+    const result = await tagWebMemo(stores(c.env), c.req.param("id"), change, deps.now());
     return "error" in result ? c.json({ error: result.error }, result.status) : c.json(result);
   });
 
@@ -156,13 +168,38 @@ const isTime = (value: unknown): value is number => typeof value === "number" &&
 const isTimeOrNull = (value: unknown): value is number | null => value === null || isTime(value);
 const isTextOrNull = (value: unknown): value is string | null => value === null || typeof value === "string";
 
-/** 既定は inbox の新しい50件。q は本文の部分一致。 */
+/** 既定は inbox の新しい50件。q は本文の部分一致。tag と excludeTag はタグの名前。 */
 export function parseMemoQuery(query: Record<string, string | undefined>): MemoQuery | string {
   const view = query.view ?? "inbox";
   if (view !== "inbox" && view !== "archive" && view !== "all") return "view は inbox・archive・all のどれかにする";
   const limit = query.limit === undefined ? DEFAULT_LIMIT : Number(query.limit);
   if (!Number.isInteger(limit) || limit < 1 || limit > MAX_LIMIT) return `limit は1から${MAX_LIMIT}の整数にする`;
-  return { view, q: query.q?.trim() || null, limit };
+  return { view, q: query.q?.trim() || null, tag: query.tag?.trim() || null, excludeTag: query.excludeTag?.trim() || null, limit };
+}
+
+/** `PATCH /api/memos/:id` の本文。body と tags のどちらか一方でよい。 */
+function parseMemoEdit(input: unknown): MemoEdit | string {
+  if (!isRecord(input)) return "body か tags が要る";
+  const change: MemoEdit = {};
+  if ("body" in input) {
+    if (typeof input.body !== "string") return "body は文字列にする";
+    change.body = input.body;
+  }
+  if ("tags" in input) {
+    const tags = parseTags(input.tags);
+    if (!tags) return TAGS_ERROR;
+    change.tags = tags;
+  }
+  return Object.keys(change).length > 0 ? change : "body か tags が要る";
+}
+
+/** `POST /api/memos/:id/tags` の本文。add と remove のどちらか一方でよい。 */
+function parseTagChange(input: unknown): { add: string[]; remove: string[] } | string {
+  const error = "add か remove に、50字までのタグの名前の配列を書く";
+  if (!isRecord(input) || (!("add" in input) && !("remove" in input))) return error;
+  const add = "add" in input ? parseTags(input.add) : [];
+  const remove = "remove" in input ? parseTags(input.remove) : [];
+  return add && remove ? { add, remove } : error;
 }
 
 /** 端末から届いた同期の要求を確かめる。誤りは理由の文字列で返す。 */
@@ -217,5 +254,6 @@ function parseMemo(m: unknown): MemoDto | string {
     deletedAt,
     attachments,
     deliveries,
+    tags: [], // 端末はタグを送らない。届いても読まない。
   };
 }

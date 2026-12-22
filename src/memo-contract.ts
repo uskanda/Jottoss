@@ -40,11 +40,16 @@ export type MemoDto = {
   deletedAt: number | null;
   attachments: AttachmentDto[];
   deliveries: DeliveryDto[];
+  /**
+   * タグの名前（名前の順）。サーバーだけが持ち、端末は今は読み飛ばす。端末から届いた値は読まない。
+   * 変えると rev は進むが、updatedAt は変わらない。
+   */
+  tags: string[];
 };
 
 // --- 要求と応答 ---
 
-/** `GET /api/memos?view=inbox|archive&q=…&limit=…` */
+/** `GET /api/memos?view=inbox|archive|all&q=…&tag=…&excludeTag=…&limit=…` */
 export type MemoView = "inbox" | "archive";
 /** `taskIds` は、ToDo にしたメモの id から、作ったタスクの id を引く表。端末の同期の型には入れない。 */
 export type MemoListResponse = { memos: MemoDto[]; taskIds: Record<string, string> };
@@ -59,10 +64,13 @@ export type MemoResponse = { memo: MemoDto };
  * `POST /api/memos`。添付は先に `PUT /api/attachments/:id?memoId=<id>` で送る。
  * `sourceApp` は入れたもの（Claude が入れたときは "Claude"）。端末の共有元と同じ欄に入る。
  */
-export type CreateMemoRequest = { id: string; body: string; sourceApp?: string };
+export type CreateMemoRequest = { id: string; body: string; sourceApp?: string; tags?: string[] };
 
-/** `PATCH /api/memos/:id` */
-export type EditMemoRequest = { body: string };
+/** `PATCH /api/memos/:id`。どちらか一方でよい。`tags` は付け直し。送信を始めたメモは `tags` だけ直せる。 */
+export type EditMemoRequest = { body?: string; tags?: string[] };
+
+/** `POST /api/memos/:id/tags`。足すだけ・外すだけ。どちらか一方でよい。応答は `MemoResponse`。 */
+export type TagMemoRequest = { add?: string[]; remove?: string[] };
 
 /** `DELETE /api/memos/:id` */
 export type DeleteMemoResponse = { deleted: true };

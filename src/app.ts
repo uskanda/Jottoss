@@ -4,7 +4,7 @@ import { accessAuth, type AccessKeys } from "./auth";
 import { isTaskStatus, type Operator, type TaskFields } from "./domain/task";
 import { isReviewAction } from "./domain/review";
 import { createProject, getProject, isProjectStatus, listProjects, updateProject, type ProjectChange } from "./projects";
-import { listTags } from "./tags";
+import { listTags, parseTags, TAGS_ERROR } from "./tags";
 import { eventIdFor, syncAll, syncTask, type Calendar } from "./calendar";
 import { mcpServer, type CallApi } from "./mcp";
 import { suggestForNewTask, type Suggester } from "./suggest";
@@ -209,7 +209,7 @@ export function createApp(deps: Deps) {
     const now = deps.now();
     let memo = original;
     if (!memo) {
-      const made = await createWebMemo({ db: c.env.DB, files: c.env.FILES }, { id: newId(now), body: task.title, sourceApp: null }, now.getTime());
+      const made = await createWebMemo({ db: c.env.DB, files: c.env.FILES }, { id: newId(now), body: task.title, sourceApp: null, tags: [] }, now.getTime());
       if ("error" in made) return c.json({ error: made.error }, made.status);
       memo = made.memo;
     }
@@ -223,7 +223,7 @@ export function createApp(deps: Deps) {
     if (!q) return c.json({ error: "q が要る" }, 400);
     const [tasks, memos] = await Promise.all([
       listTasks(c.env.DB, { status: null, q, project: null, tag: null, suggested: false }),
-      listMemos(c.env.DB, { view: "all", q, limit: 50 }),
+      listMemos(c.env.DB, { view: "all", q, tag: null, excludeTag: null, limit: 50 }),
     ]);
     return c.json({ tasks, memos });
   });
@@ -322,18 +322,6 @@ function parseListFilter(query: Record<string, string | undefined>): ListFilter 
   if (status === "all") return { status: null, ...rest };
   return isTaskStatus(status) ? { status, ...rest } : `status が不正である: ${status}`;
 }
-
-const TAG_MAX = 50;
-
-/** タグの名前の配列を読む。前後の空白と重複を落とす。配列でなければ undefined を返す。 */
-function parseTags(value: unknown): string[] | undefined {
-  if (!Array.isArray(value)) return undefined;
-  const names = value.map((v) => (typeof v === "string" ? v.trim() : ""));
-  if (names.some((name) => !name || name.length > TAG_MAX)) return undefined;
-  return [...new Set(names)];
-}
-
-const TAGS_ERROR = `tags は${TAG_MAX}字までの名前の配列で指定する`;
 
 function parseProjectChange(body: Body): ProjectChange | string {
   const change: ProjectChange = { fields: {} };

@@ -106,6 +106,7 @@ export function mcpServer(api: CallApi): McpServer {
       source_app: memo.sourceApp,
       attachments: memo.attachments.map((a) => ({ file_name: a.fileName, mime_type: a.mimeType, size_bytes: a.sizeBytes, stored: a.stored })),
       deliveries: memo.deliveries.map((d) => ({ destination: d.destinationName, status: d.status, last_error: d.lastError })),
+      tags: memo.tags,
     };
   }
 
@@ -294,18 +295,20 @@ export function mcpServer(api: CallApi): McpServer {
     {
       title: "メモの一覧",
       description:
-        "メモ（Inbox）を新しい順に返す。何も指定しなければ、アーカイブしていないもの（inbox）の新しい50件。query は本文に含まれる語。",
+        "メモ（Inbox）を新しい順に返す。何も指定しなければ、アーカイブしていないもの（inbox）の新しい50件。query は本文に含まれる語。tag はそのタグが付いたものだけにする。",
       inputSchema: z.object({
         view: z.enum(["inbox", "archive", "all"]).optional().describe("inbox は未アーカイブ、archive はアーカイブ済み、all は両方"),
         query: z.string().optional().describe("本文に含まれる語"),
+        tag: z.string().optional().describe("タグの名前"),
         limit: z.number().int().min(1).max(200).optional().describe("返す件数。既定は50"),
       }),
       annotations: readOnly,
     },
-    tool(async (args: { view?: string; query?: string; limit?: number }) => {
+    tool(async (args: { view?: string; query?: string; tag?: string; limit?: number }) => {
       const query = new URLSearchParams();
       if (args.view) query.set("view", args.view);
       if (args.query) query.set("q", args.query);
+      if (args.tag) query.set("tag", args.tag);
       if (args.limit) query.set("limit", String(args.limit));
       const { memos } = (await request("GET", `/api/memos?${query}`)) as { memos: MemoDto[] };
       return { memos: memos.map(presentMemo) };
@@ -328,11 +331,14 @@ export function mcpServer(api: CallApi): McpServer {
     {
       title: "メモを入れる",
       description: "メモ（Inbox）を1件入れる。スマホの Inbox にも同期され、スマホのルールで振り分けられる。",
-      inputSchema: z.object({ body: z.string().min(1) }),
+      inputSchema: z.object({
+        body: z.string().min(1),
+        tags: z.array(z.string()).optional().describe("タグの名前。本人が言ったときだけ付ける"),
+      }),
       annotations: writes,
     },
-    tool(async ({ body }: { body: string }) => {
-      const { memo } = await request("POST", "/api/memos", { id: crypto.randomUUID(), body, sourceApp: "Claude" });
+    tool(async ({ body, tags }: { body: string; tags?: string[] }) => {
+      const { memo } = await request("POST", "/api/memos", { id: crypto.randomUUID(), body, sourceApp: "Claude", ...(tags ? { tags } : {}) });
       return { memo: presentMemo(memo) };
     }),
   );
@@ -341,12 +347,17 @@ export function mcpServer(api: CallApi): McpServer {
     "edit_memo",
     {
       title: "メモを直す",
-      description: "メモ（Inbox）の本文を書き換える。転送先へ送り始めたメモは変えられない。",
-      inputSchema: z.object({ id: z.string().min(1).describe("メモの id。完全な id か、末尾6文字"), body: z.string().min(1) }),
+      description:
+        "メモ（Inbox）の本文かタグを書き換える。書いた項目だけを変える。tags は付け直しで、渡したタグだけが残る。転送先へ送り始めたメモは、本文は変えられないがタグは変えられる。",
+      inputSchema: z.object({
+        id: z.string().min(1).describe("メモの id。完全な id か、末尾6文字"),
+        body: z.string().min(1).optional(),
+        tags: z.array(z.string()).optional(),
+      }),
       annotations: writes,
     },
-    tool(async ({ id, body }: { id: string; body: string }) => ({
-      memo: presentMemo((await request("PATCH", `/api/memos/${await memoId(id)}`, { body })).memo),
+    tool(async ({ id, body, tags }: { id: string; body?: string; tags?: string[] }) => ({
+      memo: presentMemo((await request("PATCH", `/api/memos/${await memoId(id)}`, { body, tags })).memo),
     })),
   );
 

@@ -84,6 +84,8 @@ export type Memo = {
   deletedAt: number | null;
   attachments: MemoAttachment[];
   deliveries: MemoDelivery[];
+  /** タグの名前（名前の順）。送信を始めたメモにも付け外しできる。 */
+  tags: string[];
 };
 
 export type MemoView = "inbox" | "archive";

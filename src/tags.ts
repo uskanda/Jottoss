@@ -4,6 +4,7 @@ import { newId } from "./domain/id";
 const LINKS = {
   task: { table: "task_tag", owner: "task_id" },
   project: { table: "project_tag", owner: "project_id" },
+  memo: { table: "memo_tag", owner: "memo_id" },
 } as const;
 
 export type Tagged = keyof typeof LINKS;
@@ -26,8 +27,16 @@ export function tagsColumn(kind: Tagged, state: TagState = "confirmed"): string 
 export function retagStatements(db: D1Database, kind: Tagged, id: string, names: string[], now: Date): D1PreparedStatement[] {
   const { table, owner } = LINKS[kind];
   return [
-    ...names.map((name) => db.prepare("INSERT OR IGNORE INTO tag (id, name) VALUES (?, ?)").bind(newId(now), name)),
     db.prepare(`DELETE FROM ${table} WHERE ${owner} = ? AND state = 'confirmed'`).bind(id),
+    ...addTagStatements(db, kind, id, names, now),
+  ];
+}
+
+/** 本人が付けたタグに、渡した名前を足す。付いているタグはそのまま。無い名前のタグは作る。 */
+export function addTagStatements(db: D1Database, kind: Tagged, id: string, names: string[], now: Date): D1PreparedStatement[] {
+  const { table, owner } = LINKS[kind];
+  return [
+    ...names.map((name) => db.prepare("INSERT OR IGNORE INTO tag (id, name) VALUES (?, ?)").bind(newId(now), name)),
     ...names.map((name) =>
       db
         .prepare(
@@ -40,10 +49,25 @@ export function retagStatements(db: D1Database, kind: Tagged, id: string, names:
   ];
 }
 
+/** 本人が付けたタグから、渡した名前を外す。付いていない名前は無視する。 */
+export function removeTagStatements(db: D1Database, kind: Tagged, id: string, names: string[]): D1PreparedStatement[] {
+  const { table, owner } = LINKS[kind];
+  return [
+    db
+      .prepare(
+        `DELETE FROM ${table} WHERE ${owner} = ? AND state = 'confirmed'
+         AND tag_id IN (SELECT id FROM tag WHERE name IN (SELECT value FROM json_each(?)))`,
+      )
+      .bind(id, JSON.stringify(names)),
+    sweepStatement(db),
+  ];
+}
+
 /** どこからも使われなくなったタグを消す。承認待ちの提案が指しているタグは残す。 */
 export function sweepStatement(db: D1Database): D1PreparedStatement {
   return db.prepare(
-    "DELETE FROM tag WHERE id NOT IN (SELECT tag_id FROM task_tag) AND id NOT IN (SELECT tag_id FROM project_tag)",
+    `DELETE FROM tag WHERE id NOT IN (SELECT tag_id FROM task_tag) AND id NOT IN (SELECT tag_id FROM project_tag)
+       AND id NOT IN (SELECT tag_id FROM memo_tag)`,
   );
 }
 
@@ -78,17 +102,32 @@ export function dismissStatements(db: D1Database, taskId: string, name: string):
 
 export type TagCount = { name: string; count: number };
 
-/** 使っているタグと、付いているタスクとプロジェクトの数。 */
+/** 使っているタグと、付いているタスク・プロジェクト・メモの数。 */
 export async function listTags(db: D1Database): Promise<TagCount[]> {
   const { results } = await db
     .prepare(
       `SELECT name, count FROM (
          SELECT name,
            (SELECT count(*) FROM task_tag WHERE tag_id = tag.id AND state = 'confirmed') +
-           (SELECT count(*) FROM project_tag WHERE tag_id = tag.id AND state = 'confirmed') AS count
+           (SELECT count(*) FROM project_tag WHERE tag_id = tag.id AND state = 'confirmed') +
+           (SELECT count(*) FROM memo_tag WHERE tag_id = tag.id AND state = 'confirmed') AS count
          FROM tag
        ) WHERE count > 0 ORDER BY name`,
     )
     .all<TagCount>();
   return results;
 }
+
+// ここから下は HTTP の入力の検証で、タスク・プロジェクト・メモの API が使う。
+
+const TAG_MAX = 50;
+
+/** タグの名前の配列を読む。前後の空白と重複を落とす。配列でなければ undefined を返す。 */
+export function parseTags(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const names = value.map((v) => (typeof v === "string" ? v.trim() : ""));
+  if (names.some((name) => !name || name.length > TAG_MAX)) return undefined;
+  return [...new Set(names)];
+}
+
+export const TAGS_ERROR = `tags は${TAG_MAX}字までの名前の配列で指定する`;

@@ -18,8 +18,10 @@ import {
   memoSource,
   memoState,
 } from "@/lib/memos";
+import { splitTags } from "@/lib/tags";
 import type { Memo, MemoAttachment, Task } from "@/lib/types";
 import { useApp } from "./app-provider";
+import { TagField } from "./tag-field";
 
 export type OpenMemo = { id: string; onChanged: () => void } | null;
 
@@ -77,6 +79,7 @@ function MemoForm({
   const [memo, setMemo] = useState(initial);
   const [taskId, setTaskId] = useState(initialTaskId);
   const [body, setBody] = useState(initial.body);
+  const [tagsText, setTagsText] = useState(initial.tags.join(" "));
   const [confirming, setConfirming] = useState<Confirming>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -99,9 +102,13 @@ function MemoForm({
 
   const save = (event: FormEvent) => {
     event.preventDefault();
-    if (body === memo.body) return onClose();
+    const change: { body?: string; tags?: string[] } = {};
+    if (!locked && body !== memo.body) change.body = body;
+    const tags = splitTags(tagsText);
+    if (tags.join("\n") !== memo.tags.join("\n")) change.tags = tags;
+    if (Object.keys(change).length === 0) return onClose();
     void attempt(async () => {
-      await api.editMemo(memo.id, body);
+      await api.editMemo(memo.id, change);
       onClose();
       toast("直しました");
       onChanged();
@@ -204,10 +211,12 @@ function MemoForm({
         />
         {locked && (
           <p id={`${id}-locked`} className="text-sm text-muted-foreground">
-            送信を始めたメモなので、直すことも消すこともできません。
+            送信を始めたメモなので、本文は直せず、消すこともできません。タグは付け外しできます。
           </p>
         )}
       </div>
+
+      <TagField id={`${id}-tags`} value={tagsText} onChange={setTagsText} />
 
       {memo.attachments.length > 0 && (
         <section aria-labelledby={`${id}-files`} className="grid gap-2">
@@ -289,15 +298,9 @@ function MemoForm({
             ToDoにする
           </Button>
         )}
-        {locked ? (
-          <Button type="button" onClick={onClose}>
-            閉じる
-          </Button>
-        ) : (
-          <Button type="submit" disabled={busy}>
-            保存する
-          </Button>
-        )}
+        <Button type="submit" disabled={busy}>
+          保存する
+        </Button>
       </DialogFooter>
     </form>
   );
