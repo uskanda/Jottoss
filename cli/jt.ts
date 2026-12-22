@@ -18,7 +18,15 @@ type Task = {
 };
 type Project = { id: string; name: string; status: string; tags: string[]; active_count: number };
 type ReviewTask = Task & { reviewed: boolean };
-type Memo = { id: string; body: string; createdAt: number; archivedAt: number | null; sourceApp: string | null; attachments: unknown[] };
+type Memo = {
+  id: string;
+  body: string;
+  createdAt: number;
+  archivedAt: number | null;
+  sourceApp: string | null;
+  attachments: unknown[];
+  tags: string[];
+};
 
 const USAGE = `使い方:
   jt add <タイトル> [--due 日付] [--soft 日付] [--project 名前] [--tag 名前]...
@@ -42,8 +50,9 @@ const USAGE = `使い方:
   jt accept <id> [タグ]...       提案を承認する（タグを書かなければ全部）
   jt dismiss <id> [タグ]...      提案を断る（タグを書かなければ全部）
   jt calendar sync     ハード期限のあるタスクをすべてGoogleカレンダーと突き合わせる
-  jt memo [--archive|--all]      メモの一覧（既定は Inbox）
-  jt memo add <本文>             メモを書く
+  jt memo [--archive|--all] [--tag 名前]  メモの一覧（既定は Inbox）
+  jt memo add <本文> [--tag 名前]...      メモを書く
+  jt memo tag <id> [+]名前... [-名前]...  タグを足す（+ は省ける）・外す。ほかのタグは残る
   jt memo find <語>              アーカイブも含めて本文で探す
   jt memo task <id> [--title 文] メモからタスクを作る（メモは残る。同じメモからは1つだけ）
 
@@ -361,6 +370,7 @@ function memoLine(memo: Memo): string {
   const parts = [shortId(memo.id), date, body.length > 60 ? `${body.slice(0, 60)}…` : body || "（本文なし）"];
   if (memo.attachments.length > 0) parts.push(`添付${memo.attachments.length}`);
   if (memo.archivedAt != null) parts.push("[アーカイブ]");
+  if (memo.tags.length > 0) parts.push(memo.tags.map((t) => `#${t}`).join(" "));
   if (memo.sourceApp) parts.push(`from ${memo.sourceApp}`);
   return parts.join("  ");
 }
@@ -368,10 +378,21 @@ function memoLine(memo: Memo): string {
 async function memo(config: Config, args: string[]) {
   const [sub, ...rest] = args;
   if (sub === "add") {
+    const tags = takeOptions(rest, "--tag");
     const body = rest.join(" ").trim();
     if (!body) throw new CliError("本文を書く。例: jt memo add 気になった本のメモ");
-    const { memo: created } = await api<{ memo: Memo }>(config, "POST", "/api/memos", { id: crypto.randomUUID(), body, sourceApp: "jt" });
+    const { memo: created } = await api<{ memo: Memo }>(config, "POST", "/api/memos", { id: crypto.randomUUID(), body, sourceApp: "jt", tags });
     console.log(`書きました: ${memoLine(created)}`);
+    return;
+  }
+  if (sub === "tag") {
+    const [given, ...names] = rest;
+    const remove = names.filter((n) => n.startsWith("-")).map((n) => n.slice(1).replace(/^#/, ""));
+    const add = names.filter((n) => !n.startsWith("-")).map((n) => n.replace(/^\+/, "").replace(/^#/, ""));
+    if (add.length + remove.length === 0) throw new CliError("タグを書く。例: jt memo tag a1b2c3 読む -あとで");
+    const target = await resolveMemo(config, given);
+    const { memo: tagged } = await api<{ memo: Memo }>(config, "POST", `/api/memos/${target.id}/tags`, { add, remove });
+    console.log(`タグを直しました: ${memoLine(tagged)}`);
     return;
   }
   if (sub === "find") {
@@ -389,9 +410,14 @@ async function memo(config: Config, args: string[]) {
     console.log(`${created ? "タスクにしました" : "このメモからはもう作ってあります"}: ${line(task)}`);
     return;
   }
-  const view = sub === "--archive" ? "archive" : sub === "--all" ? "all" : sub === undefined || sub === "ls" ? "inbox" : undefined;
-  if (!view) throw new CliError(`知らないコマンド: memo ${sub}\n\n${USAGE}`);
-  const { memos } = await api<{ memos: Memo[] }>(config, "GET", `/api/memos?view=${view}`);
+  const options = [...args];
+  const tag = takeOption(options, "--tag");
+  const [first] = options;
+  const view = first === "--archive" ? "archive" : first === "--all" ? "all" : first === undefined || first === "ls" ? "inbox" : undefined;
+  if (!view) throw new CliError(`知らないコマンド: memo ${first}\n\n${USAGE}`);
+  const query = new URLSearchParams({ view });
+  if (tag !== undefined) query.set("tag", tag.replace(/^#/, ""));
+  const { memos } = await api<{ memos: Memo[] }>(config, "GET", `/api/memos?${query}`);
   console.log(memos.length > 0 ? memos.map(memoLine).join("\n") : "メモはありません。");
 }
 

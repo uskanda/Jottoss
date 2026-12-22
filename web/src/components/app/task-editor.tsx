@@ -1,7 +1,7 @@
 "use client";
 
 import { CircleSlash, StickyNote } from "lucide-react";
-import { useEffect, useId, useState, type FormEvent } from "react";
+import { useId, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -13,7 +13,7 @@ import { api, UiError } from "@/lib/api";
 import { splitTags } from "@/lib/tags";
 import type { Task, TaskChange, TaskStatus } from "@/lib/types";
 import { useApp } from "./app-provider";
-import { ToggleChip } from "./toggle-chip";
+import { TagField } from "./tag-field";
 
 type Editing = { task: Task; onSaved: () => void } | null;
 
@@ -40,27 +40,12 @@ function EditorForm({ task, onSaved, onClose }: { task: Task; onSaved: () => voi
   const [softTarget, setSoftTarget] = useState(task.soft_target ?? "");
   const [projectId, setProjectId] = useState(task.project_id ?? "");
   const [tagsText, setTagsText] = useState(task.tags.join(" "));
-  const [knownTags, setKnownTags] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [confirmingMemo, setConfirmingMemo] = useState(false);
 
-  // 使っているタグは後から出す。読めなくても、手で打てば付けられる。
-  useEffect(() => {
-    api.listTags().then(
-      ({ tags }) => setKnownTags(tags.map((t) => t.name)),
-      () => {},
-    );
-  }, []);
-
   // アーカイブしたプロジェクトは、今そのタスクが入っているときだけ選択肢に残す。
   const options = projects.filter((p) => p.status === "active" || p.id === task.project_id);
-  const chosen = new Set(splitTags(tagsText));
-
-  const toggleTag = (name: string) => {
-    const now = splitTags(tagsText);
-    setTagsText((now.includes(name) ? now.filter((t) => t !== name) : [...now, name]).join(" "));
-  };
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -197,29 +182,7 @@ function EditorForm({ task, onSaved, onClose }: { task: Task; onSaved: () => voi
         </NativeSelect>
       </Field>
 
-      <Field label="タグ" htmlFor={`${id}-tags`}>
-        <Input
-          id={`${id}-tags`}
-          value={tagsText}
-          onChange={(e) => setTagsText(e.target.value)}
-          placeholder="スペースで区切る"
-          aria-describedby={knownTags.length ? `${id}-tags-help` : undefined}
-        />
-        {knownTags.length > 0 && (
-          <>
-            <div role="group" aria-label="使っているタグ" className="flex flex-wrap gap-2">
-              {knownTags.map((name) => (
-                <ToggleChip key={name} pressed={chosen.has(name)} onClick={() => toggleTag(name)}>
-                  #{name}
-                </ToggleChip>
-              ))}
-            </div>
-            <p id={`${id}-tags-help`} className="text-sm text-muted-foreground">
-              使っているタグは、押すと付け外しできます。
-            </p>
-          </>
-        )}
-      </Field>
+      <TagField id={`${id}-tags`} value={tagsText} onChange={setTagsText} />
 
       {error && (
         <p role="alert" className="text-sm text-destructive">

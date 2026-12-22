@@ -1,6 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
+import { tagText } from "@/lib/tags";
 import { formatWhen, isLocked, MEMO_STATE_LABEL, memoSource, memoState } from "@/lib/memos";
 import type { Memo } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -23,6 +24,7 @@ export function MemoRow({ memo, taskId, onChanged, trailing, badge, leaving = fa
   const state = memoState(memo);
   const meta = [formatWhen(memo.createdAt), memoSource(memo)];
   if (memo.attachments.length) meta.push(`添付${memo.attachments.length}件`);
+  if (memo.tags.length) meta.push(tagText(memo.tags));
   if (state !== "UNPROCESSED") meta.push(MEMO_STATE_LABEL[state]);
   if (taskId) meta.push("ToDo済み");
   return (
