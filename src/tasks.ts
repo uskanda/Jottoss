@@ -9,7 +9,7 @@ import {
   type TaskFields,
   type TaskStatus,
 } from "./domain/task";
-import { acceptStatement, dismissStatements, retagStatements, suggestStatements, tagsColumn } from "./tags";
+import { acceptStatement, dismissStatements, retagStatements, suggestStatements, sweepStatement, tagsColumn } from "./tags";
 
 export type TaskEvent = { task_id: string; at: string; actor: Actor } & (
   | { kind: "created" }
@@ -120,6 +120,20 @@ export async function taskIdsFromMemos(db: D1Database, memoIds: string[]): Promi
 export async function findTaskFromMemo(db: D1Database, memoId: string): Promise<Task | null> {
   const id = await db.prepare("SELECT id FROM task WHERE source_memo_id = ? ORDER BY created_at LIMIT 1").bind(memoId).first<string>("id");
   return id ? getTask(db, id) : null;
+}
+
+/**
+ * タスクを跡形なく消す。イベント・タグ・カレンダーの記録も消す。メモに戻すときだけ使う。
+ * カレンダーの予定は、呼ぶ側が先に Google から消しておく。
+ */
+export async function deleteTask(db: D1Database, id: string): Promise<void> {
+  await db.batch([
+    db.prepare("DELETE FROM task_tag WHERE task_id = ?").bind(id),
+    db.prepare("DELETE FROM task_event WHERE task_id = ?").bind(id),
+    db.prepare("DELETE FROM calendar_link WHERE task_id = ?").bind(id),
+    db.prepare("DELETE FROM task WHERE id = ?").bind(id),
+    sweepStatement(db),
+  ]);
 }
 
 /**

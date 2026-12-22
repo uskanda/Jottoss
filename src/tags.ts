@@ -41,7 +41,7 @@ export function retagStatements(db: D1Database, kind: Tagged, id: string, names:
 }
 
 /** どこからも使われなくなったタグを消す。承認待ちの提案が指しているタグは残す。 */
-function sweepStatement(db: D1Database): D1PreparedStatement {
+export function sweepStatement(db: D1Database): D1PreparedStatement {
   return db.prepare(
     "DELETE FROM tag WHERE id NOT IN (SELECT tag_id FROM task_tag) AND id NOT IN (SELECT tag_id FROM project_tag)",
   );

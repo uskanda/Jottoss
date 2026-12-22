@@ -318,7 +318,7 @@ class InboxService(
         notifier.clear(memoId)
     }
 
-    /** "Inboxに残す": the awaiting deliveries are dropped; a memo left without deliveries is unprocessed. */
+    /** "メモに残す": the awaiting deliveries are dropped; a memo left without deliveries is unprocessed. */
     suspend fun keepInInbox(memoId: String) {
         deliveriesWith(memoId, DeliveryStatus.AWAITING_CONFIRMATION).forEach { db.deliveryDao().delete(it.id) }
         notifier.clear(memoId)

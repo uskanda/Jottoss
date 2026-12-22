@@ -110,7 +110,7 @@ export function SearchView() {
               key={`m-${hit.memo.id}`}
               memo={hit.memo}
               onChanged={reload}
-              badge={<StatusBadge>メモ・{hit.memo.archivedAt != null ? "アーカイブ" : "Inbox"}</StatusBadge>}
+              badge={<StatusBadge>{hit.memo.archivedAt != null ? "メモ・アーカイブ" : "メモ"}</StatusBadge>}
             />
           ),
         )}

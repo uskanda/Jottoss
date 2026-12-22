@@ -154,6 +154,25 @@ class TaskStoresTest {
         }
 
     @Test
+    fun aTaskTurnedBackIntoAMemoLeavesTheList() =
+        runTest {
+            api.put("a", title = "牛乳を買う")
+            api.put("b")
+            val store = today()
+            store.refresh()
+
+            val moved = store.toMemo("a")
+            assertEquals(TaskMemo("memo-of-a", created = true), moved)
+            assertEquals("牛乳を買う", api.memos["memo-of-a"])
+            assertEquals(listOf("b"), store.titles())
+
+            api.failure = TaskFailure.OFFLINE
+            assertNull(store.toMemo("b"))
+            assertEquals(listOf("b"), store.titles())
+            assertNotNull(store.state.value.failure)
+        }
+
+    @Test
     fun aListReadBeforeAChangeDoesNotUndoIt() =
         runTest {
             api.put("a")

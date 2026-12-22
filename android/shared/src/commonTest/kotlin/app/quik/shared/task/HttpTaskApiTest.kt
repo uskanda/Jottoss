@@ -110,6 +110,18 @@ class HttpTaskApiTest {
         }
 
     @Test
+    fun aTaskGoesBackToAMemoByItsId() =
+        runTest {
+            val memo =
+                """{"id":"m1","body":"写真を整理","createdAt":4102444800000,"updatedAt":4102444800000,"entryPoint":"WEB","evaluated":false}"""
+            val moved = api("""{"memo":$memo,"created":false}""").toMemo("task 1")
+
+            assertEquals(HttpMethod.Post, requests.single().method)
+            assertEquals("/api/tasks/task%201/memo", requests.single().url.encodedPath)
+            assertEquals(TaskMemo("m1", created = false), moved)
+        }
+
+    @Test
     fun searchSendsTheWordAndReadsBothKindsNewestFirst() =
         runTest {
             val memo =

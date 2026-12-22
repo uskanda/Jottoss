@@ -13,6 +13,8 @@ export type Task = {
   project_id: string | null;
   tags: string[];
   suggested_tags: string[];
+  /** 「ToDoにする」で作ったときの元のメモの id。 */
+  source_memo_id: string | null;
   last_touched_at: string;
   created_at: string;
   updated_at: string;

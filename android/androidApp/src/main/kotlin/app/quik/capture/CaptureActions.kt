@@ -87,6 +87,6 @@ private fun SaveOutcome.message(): String =
                     TaskFailure.AUTH -> "サーバーの認証で拒否されたので"
                     TaskFailure.SERVER -> "サーバーが受け付けなかったので"
                 }
-            "${reason}メモに入れました。InboxからToDoにできます"
+            "${reason}メモに入れました。メモの一覧からToDoにできます"
         }
     }

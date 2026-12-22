@@ -293,7 +293,7 @@ private suspend fun convertToTask(
                 when {
                     !outcome.created -> "このメモは、もうToDoになっています（${outcome.task.status.label()}）"
                     outcome.archived -> "ToDoにしました"
-                    else -> "ToDoにしました。送信が終わるまで、メモはInboxに残ります"
+                    else -> "ToDoにしました。送信が終わるまで、メモは一覧に残ります"
                 }
             is ConvertOutcome.Failed -> "ToDoにできませんでした。${outcome.cause.message}"
             ConvertOutcome.Gone -> "このメモは削除されています"
@@ -479,7 +479,7 @@ fun MemoDetailScreen(
             Row(horizontalArrangement = Arrangement.spacedBy(Tokens.spacingSm)) {
                 if (awaiting) {
                     Button(onClick = { scope.launch { container.inbox.confirm(id) } }) { Text("送信") }
-                    OutlinedButton(onClick = { scope.launch { container.inbox.keepInInbox(id) } }) { Text("Inboxに残す") }
+                    OutlinedButton(onClick = { scope.launch { container.inbox.keepInInbox(id) } }) { Text("メモに残す") }
                 }
                 if (d.memo.archivedAt == null) {
                     OutlinedButton(onClick = { choosing = true }) { Text(if (awaiting) "転送先を変える" else "転送先を選んで送る") }

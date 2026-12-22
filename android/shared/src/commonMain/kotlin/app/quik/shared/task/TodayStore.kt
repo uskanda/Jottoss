@@ -109,6 +109,17 @@ class TodayStore(
             ({ tasks -> tasks.map { if (it.id == id) task else it } })
         }
 
+    /** Turns a task back into a memo: the task is gone from the server and from the list. */
+    suspend fun toMemo(id: String): TaskMemo? {
+        var moved: TaskMemo? = null
+        val worked =
+            change(id) {
+                moved = api.toMemo(id)
+                ({ tasks -> tasks.filter { it.id != id } })
+            }
+        return moved.takeIf { worked }
+    }
+
     /** In the server's order, newest first, so an undo puts the task back where it was. */
     private fun List<Task>.with(task: Task) =
         (filter { it.id != task.id } + task).sortedWith(compareByDescending<Task> { it.createdAt }.thenByDescending { it.id })

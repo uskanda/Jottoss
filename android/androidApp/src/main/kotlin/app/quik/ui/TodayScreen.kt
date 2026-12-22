@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -307,6 +308,7 @@ fun TaskDetailScreen(
     var softTarget by remember(task.id) { mutableStateOf(task.softTarget) }
     var working by remember(task.id) { mutableStateOf(false) }
     var error by remember(task.id) { mutableStateOf<String?>(null) }
+    var confirmingMemo by remember(task.id) { mutableStateOf(false) }
     val edit = TaskEdit(title.trim(), memo.trim().ifEmpty { null }, hardDue, softTarget)
     val changed = edit != TaskEdit(task.title, task.memo, task.hardDue, task.softTarget)
     val canAct = reachable && !working
@@ -372,7 +374,32 @@ fun TaskDetailScreen(
                     }) { Text("完了にする") }
                 }
             }
+            TextButton(enabled = canAct, onClick = { confirmingMemo = true }) { Text("メモに戻す") }
         }
+    }
+
+    // Going back to a memo deletes the task, so it is asked first (the PWA asks the same).
+    if (confirmingMemo) {
+        AlertDialog(
+            onDismissRequest = { confirmingMemo = false },
+            title = { Text("メモに戻しますか") },
+            text = {
+                val what =
+                    if (task.sourceMemoId != null) "ToDoにする前のメモに戻します" else "タイトルだけをメモに残します"
+                Text("「${task.title}」を消して、$what。メモ欄・期限・プロジェクト・タグは消え、元に戻せません。")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmingMemo = false
+                    act({ container.today.toMemo(task.id) != null }) {
+                        notices.show("メモに戻しました")
+                        // The memo was made on the server; the next sync brings it to this device.
+                        container.scope.launch { container.sync.run() }
+                    }
+                }) { Text("メモに戻す") }
+            },
+            dismissButton = { TextButton(onClick = { confirmingMemo = false }) { Text("ToDoのまま残す") } },
+        )
     }
 }
 

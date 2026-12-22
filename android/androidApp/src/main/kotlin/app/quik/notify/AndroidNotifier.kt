@@ -70,7 +70,7 @@ class AndroidNotifier(
                     .setAutoCancel(true)
                     .addAction(0, "送信", action(ACTION_CONFIRM, memoId))
                     .addAction(0, "転送先を変える", openMemo(memoId, chooseDestination = true))
-                    .addAction(0, "Inboxに残す", action(ACTION_KEEP, memoId))
+                    .addAction(0, "メモに残す", action(ACTION_KEEP, memoId))
                     .build()
             post(awaitingId(memoId), notification)
         }
@@ -160,7 +160,7 @@ class AndroidNotifier(
     }
 }
 
-/** Handles "送信" and "Inboxに残す" without opening the app. */
+/** Handles "送信" and "メモに残す" without opening the app. */
 class NotificationActionReceiver : BroadcastReceiver() {
     override fun onReceive(
         context: Context,
