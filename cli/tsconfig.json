@@ -10,7 +10,8 @@
     "erasableSyntaxOnly": true,
     "verbatimModuleSyntax": true,
     "skipLibCheck": true,
-    "noEmit": true
+    "noEmit": true,
+    "allowImportingTsExtensions": true
   },
-  "include": ["jt.ts", "google-setup.ts", "push-setup.ts"]
+  "include": ["jt.ts", "config.ts", "config.test.ts", "google-setup.ts", "push-setup.ts"]
 }
