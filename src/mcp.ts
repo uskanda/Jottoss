@@ -266,7 +266,7 @@ export function mcpServer(api: CallApi): McpServer {
     "get_weekly_review",
     {
       title: "今週のレビュー",
-      description: "今週のレビューの対象（寝かせ・いつかのタスク3〜5件）と、今週捨てた件数を返す。reviewed は仕分け済みかどうか。",
+      description: "今週のレビューの対象（寝かせ・いつかのタスク3〜5件）と、本人が今週捨てた件数を返す。reviewed は仕分け済みかどうか。Claude の操作は本人の操作と分けて記録し、捨てた件数には数えない。",
       annotations: readOnly,
     },
     tool(async () => {

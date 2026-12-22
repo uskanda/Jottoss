@@ -4,16 +4,17 @@ import {
   type Actor,
   type Move,
   type Mover,
+  type Operator,
   type Task,
   type TaskFields,
   type TaskStatus,
 } from "./domain/task";
 import { acceptStatement, dismissStatements, retagStatements, suggestStatements, tagsColumn } from "./tags";
 
-export type TaskEvent = { task_id: string; at: string } & (
+export type TaskEvent = { task_id: string; at: string; actor: Actor } & (
   | { kind: "created" }
   | { kind: "edited" }
-  | { kind: "status_changed"; from: TaskStatus; to: TaskStatus; actor: Actor }
+  | { kind: "status_changed"; from: TaskStatus; to: TaskStatus }
   | { kind: "presented"; review_week: string }
 );
 
@@ -27,20 +28,20 @@ export type Guard = { where: string; params: string[] };
 export function eventStatement(db: D1Database, e: TaskEvent, guard: Guard = { where: "1", params: [] }) {
   const from = e.kind === "status_changed" ? e.from : null;
   const to = e.kind === "status_changed" ? e.to : e.kind === "created" ? "active" : null;
-  const actor = e.kind === "status_changed" ? e.actor : "user";
   const week = e.kind === "presented" ? e.review_week : null;
   return db
     .prepare(
       `INSERT INTO task_event (id, task_id, kind, from_status, to_status, actor, review_week, at)
        SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE ${guard.where}`,
     )
-    .bind(newId(new Date(e.at)), e.task_id, e.kind, from, to, actor, week, e.at, ...guard.params);
+    .bind(newId(new Date(e.at)), e.task_id, e.kind, from, to, e.actor, week, e.at, ...guard.params);
 }
 
 /**
  * 状態の変更とその status_changed イベント。この順で batch に入れる。
  * どちらも「まだ遷移元の状態にある」ときだけ効くので、二重に実行しても結果は変わらない。
  * last_touched_at は本人の操作でだけ進め、Cron では動かさない。
+ * Claude の操作では、active に戻したときだけ進める。進めないと翌日の寝かせ処理ですぐ寝かせに戻るためである。
  */
 export function moveStatements(db: D1Database, move: Move, now: Date): [D1PreparedStatement, D1PreparedStatement] {
   const at = now.toISOString();
@@ -54,8 +55,12 @@ export function moveStatements(db: D1Database, move: Move, now: Date): [D1Prepar
       .prepare(
         "UPDATE task SET status = ?, last_touched_at = COALESCE(?, last_touched_at), updated_at = ? WHERE id = ? AND status = ?",
       )
-      .bind(move.to, move.actor === "user" ? at : null, at, move.task_id, move.from),
+      .bind(move.to, touches(move) ? at : null, at, move.task_id, move.from),
   ];
+}
+
+function touches(move: Move): boolean {
+  return move.actor === "user" || (move.actor === "claude" && move.to === "active");
 }
 
 /** タスクを読む SELECT。tags と suggested_tags はタグの名前の JSON 配列で、toTask で配列に直す。 */
@@ -71,6 +76,7 @@ export function toTask<R extends TaskRow>(row: R): Omit<R, TagLists> & Record<Ta
 /**
  * id は端末が決めたものを使える。送り直しで同じタスクを2件作らないためである。
  * sourceMemoId は「ToDoにする」で作ったときの元のメモ。
+ * Claude が作ったタスクも、作った時刻を last_touched_at にする。
  */
 export async function createTask(
   db: D1Database,
@@ -79,6 +85,7 @@ export async function createTask(
   now: Date,
   id = newId(now),
   sourceMemoId: string | null = null,
+  operator: Operator = "user",
 ): Promise<Task> {
   const at = now.toISOString();
   await db.batch([
@@ -87,7 +94,7 @@ export async function createTask(
         "INSERT INTO task (id, title, memo, status, hard_due, soft_target, project_id, source_memo_id, last_touched_at, created_at, updated_at) VALUES (?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?)",
       )
       .bind(id, fields.title, fields.memo, fields.hard_due, fields.soft_target, fields.project_id, sourceMemoId, at, at, at),
-    eventStatement(db, { kind: "created", task_id: id, at }),
+    eventStatement(db, { kind: "created", task_id: id, at, actor: operator }),
     ...retagStatements(db, "task", id, tags, now),
   ]);
   return (await getTask(db, id))!;
@@ -174,7 +181,8 @@ export async function getTask(db: D1Database, id: string): Promise<Task | null> 
 export type TaskChange = { fields: Partial<TaskFields>; tags?: string[]; status?: TaskStatus };
 
 /**
- * 本人による編集と状態の変更を1つの batch で書く。
+ * 本人か Claude による編集と状態の変更を1つの batch で書く。
+ * Claude の編集では last_touched_at を進めない。
  * 遷移表に無い状態の変更と、書く直前に別の変更で状態が変わっていた場合は null を返す。
  */
 export async function updateTask(
@@ -183,21 +191,23 @@ export async function updateTask(
   change: TaskChange,
   by: Exclude<Mover, "cron">,
   now: Date,
+  operator: Operator = "user",
 ): Promise<Task | null> {
   const at = now.toISOString();
   const statements: D1PreparedStatement[] = [];
   const columns = Object.keys(change.fields) as (keyof TaskFields)[];
   if (columns.length > 0 || change.tags) {
+    const touched = operator === "user" ? "last_touched_at = ?, " : "";
     statements.push(
       db
-        .prepare(`UPDATE task SET ${columns.map((c) => `${c} = ?, `).join("")}last_touched_at = ?, updated_at = ? WHERE id = ?`)
-        .bind(...columns.map((c) => change.fields[c] ?? null), at, at, task.id),
-      eventStatement(db, { kind: "edited", task_id: task.id, at }),
+        .prepare(`UPDATE task SET ${columns.map((c) => `${c} = ?, `).join("")}${touched}updated_at = ? WHERE id = ?`)
+        .bind(...columns.map((c) => change.fields[c] ?? null), ...(touched ? [at] : []), at, task.id),
+      eventStatement(db, { kind: "edited", task_id: task.id, at, actor: operator }),
       ...(change.tags ? retagStatements(db, "task", task.id, change.tags, now) : []),
     );
   }
   if (change.status !== undefined) {
-    const move = planMove(by, task, change.status);
+    const move = planMove(by, task, change.status, operator);
     if (!move) return null;
     statements.push(...moveStatements(db, move, now));
   }
@@ -230,7 +240,7 @@ export async function resolveSuggestion(
       ? [
           acceptStatement(db, task.id, name),
           db.prepare("UPDATE task SET last_touched_at = ?, updated_at = ? WHERE id = ?").bind(at, at, task.id),
-          eventStatement(db, { kind: "edited", task_id: task.id, at }),
+          eventStatement(db, { kind: "edited", task_id: task.id, at, actor: "user" }),
         ]
       : dismissStatements(db, task.id, name),
   );
