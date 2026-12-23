@@ -92,12 +92,41 @@ export function fxTwitter(fetchFn: Fetch = (url, init) => fetch(url, init)): Pos
       return { kind: "missing", message: `FxTwitterで読めない（HTTP ${status}。削除されたか、非公開）` };
     }
     if (status !== 200) return { kind: "failed", message: `FxTwitterが失敗を返した（HTTP ${status}）` };
-    const post = fromFxTwitter(await response.json().catch(() => null), id);
-    return post ? { kind: "post", post } : { kind: "failed", message: "FxTwitterの応答を読めない" };
+    const body: unknown = await response.json().catch(() => null);
+    const post = fromFxTwitter(body, id);
+    return post ? { kind: "post", post: withDetails(post, body) } : { kind: "failed", message: "FxTwitterの応答を読めない" };
   };
 }
 
-/** FxTwitter の応答を端末の形にする。ポストを持たない応答なら null。 */
+/**
+ * 取り込みがメディアに使う任意の項目を足す。ポストの本文、書いた人、動画と GIF の静止画の URL である。
+ * 応答に無い項目は付けない。端末はこれらを読まない。
+ */
+function withDetails(post: XPostDto, body: unknown): XPostDto {
+  const tweet = isRecord(body) && isRecord(body.tweet) ? body.tweet : {};
+  const author = isRecord(tweet.author) ? tweet.author : {};
+  const all = isRecord(tweet.media) ? records(tweet.media.all) : [];
+  // 静止画は、media のキーで動画に結び付ける。キーの作り方は fromMedia と同じにする。
+  const thumbnails = new Map<string, string>();
+  all.forEach((item, index) => {
+    const url = text(item.thumbnail_url);
+    if ((item.type === "video" || item.type === "gif") && url && isTwimg(url)) thumbnails.set(mediaKey(item.type, item.id, post.id, index), url);
+  });
+  const details: Pick<XPostDto, "text" | "authorName" | "authorHandle"> = {};
+  const written = text(tweet.text);
+  if (written) details.text = written;
+  const name = text(author.name);
+  if (name) details.authorName = name;
+  const handle = text(author.screen_name);
+  if (handle) details.authorHandle = handle;
+  return {
+    ...post,
+    media: post.media.map((item) => (thumbnails.has(item.key) ? { ...item, thumbnailUrl: thumbnails.get(item.key)! } : item)),
+    ...details,
+  };
+}
+
+/** FxTwitter の応答を端末の形にする。ポストを持たない応答なら null。端末と同じ3つの項目だけを返す。 */
 export function fromFxTwitter(body: unknown, id: string): XPostDto | null {
   if (!isRecord(body) || !isRecord(body.tweet)) return null;
   const tweet = body.tweet;
