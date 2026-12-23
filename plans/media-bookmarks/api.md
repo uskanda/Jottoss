@@ -131,6 +131,7 @@ type MediaDto = {
 ### `PUT`・`GET`・`DELETE /api/media/:id/thumbnail`
 
 一覧に出す小さい画像である。付けなくてもよい。動画には付けることを勧める（X の動画なら、ポストの `media` の `thumbnailUrl` の画像）。
+画像にも、長辺を640pxほどに縮めたものを付けることを勧める。付けないと一覧は実体をそのまま読むので、大きい画像が並ぶと表示が遅くなる。
 `PUT` は `image/*` だけを 5MB（5242880バイト）まで受ける。`content-length` が要るのは実体と同じである。
 `PUT` と `DELETE` の応答は `{ "media": MediaDto }` である。
 
