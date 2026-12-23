@@ -57,6 +57,17 @@ Jottossは、続けることを最優先にした個人用のToDoアプリであ
 | タスクをメモに戻す（確かめてから、タスクを消してタイトルだけをメモに残す。メモから作ったタスクは元のメモに戻す。PWA と Android） | 実装した |
 | メモのタグ（タスクと同じタグ。足すだけ・外すだけの API と、タグでの絞り込み。API・MCP・CLI・PWA。[計画](plans/phase3-memos/memo-tags.md)） | 実装した。本番にはまだ出していない（`migrations/0007` が要る） |
 
+メモの URL から作るメディア（画像と動画）とブックマーク（Web ページ）を持つ。
+作るのは外のプログラム（jottoss-server-actions）で、Jottoss は置き場所と一覧を持つ。
+決定は[計画](plans/media-bookmarks/decisions.md)、API は [plans/media-bookmarks/api.md](plans/media-bookmarks/api.md) にある。
+
+| 機能 | 状態 |
+| --- | --- |
+| メディアとブックマークの保存（項目とタグは D1、実体とサムネイルは R2）と API | 実装した。本番にはまだ出していない（`migrations/0008` が要る） |
+| PWA のメディアとブックマークの一覧（語・種類・タグでの絞り込み、見る・直す・消す） | 実装した |
+| 探すと、メモからたどるリンク（メモの行の件数、メモのダイアログの一覧、「元のメモを開く」） | 実装した（API・PWA） |
+| Android・CLI・MCP からの操作 | まだ |
+
 ## 開発
 
 Node 24 と pnpm を使う。
@@ -81,6 +92,8 @@ make web-dev  # 画面を直しながら見る。make dev を動かしたまま�
 | `migrations/` | D1 のスキーマ |
 | `src/mcp.ts` | MCP サーバーのツール。REST API を同じ Worker の中で呼ぶ |
 | `src/memos.ts`、`src/memo-routes.ts` | メモ（Inbox）の保存と API。Quik のサーバーから引き継いだ。型は `src/memo-contract.ts` |
+| `src/library.ts`、`src/library-routes.ts` | メディアとブックマークの保存と API。型は `src/library-contract.ts` |
+| `src/files.ts` | R2 への保存と、範囲（`Range`）を付けた配信。メディアとサムネイルが使う |
 | `src/xpost.ts` | X のポストを FxTwitter で読む |
 | `android/` | Android アプリ。ビルドと確かめ方は [android/README.md](android/README.md)、振る舞いは [docs/android.md](docs/android.md) にある |
 | `cli/jt.ts` | CLI |

@@ -1,6 +1,11 @@
 import type {
+  Bookmark,
+  BookmarkList,
+  Media,
+  MediaKind,
+  MediaList,
   Memo,
-  MemoTaskIds,
+  MemoList,
   MemoView,
   NewTask,
   Project,
@@ -55,6 +60,10 @@ async function send<T>(method: string, path: string, { type, body }: { type?: st
 
 export type TaskQuery = { status?: TaskStatus; project?: string; q?: string };
 
+/** 一覧の絞り込み。cursor は前の応答の nextCursor で、その続きを読む。limit は1回に読む件数（200まで）。 */
+export type MediaQuery = { q?: string; tag?: string; kind?: MediaKind; memoId?: string; cursor?: string; limit?: number };
+export type BookmarkQuery = { q?: string; tag?: string; memoId?: string; cursor?: string; limit?: number };
+
 function query(params: Record<string, string | undefined>): string {
   const entries = Object.entries(params).filter((e): e is [string, string] => e[1] !== undefined);
   return entries.length ? `?${new URLSearchParams(entries)}` : "";
@@ -73,13 +82,14 @@ export const api = {
   setProjectStatus: (id: string, status: Project["status"]) =>
     request<{ project: Project }>("PATCH", `/api/projects/${id}`, { status }),
 
-  listTags: () => request<{ tags: TagCount[] }>("GET", "/api/tags"),
+  /** 種類を省くと、タスク・プロジェクト・メモに付いたタグを返す。メディアとブックマークのタグは種類を渡して引く。 */
+  listTags: (kind?: "media" | "bookmark") => request<{ tags: TagCount[] }>("GET", `/api/tags${query({ kind })}`),
 
   review: () => request<WeeklyReview>("GET", "/api/review"),
   sort: (id: string, action: ReviewAction) =>
     request<{ task: Task; dropped_this_week: number }>("POST", `/api/review/${id}`, { action }),
 
-  listMemos: (view: MemoView) => request<{ memos: Memo[]; taskIds: MemoTaskIds }>("GET", `/api/memos?view=${view}&limit=200`),
+  listMemos: (view: MemoView) => request<MemoList>("GET", `/api/memos?view=${view}&limit=200`),
   getMemo: (id: string) => request<{ memo: Memo; taskId: string | null }>("GET", `/api/memos/${encodeURIComponent(id)}`),
   /** 添付は先に uploadAttachment で送ってから、同じ id でメモを作る。 */
   createMemo: (id: string, body: string) => request<{ memo: Memo }>("POST", "/api/memos", { id, body }),
@@ -97,6 +107,22 @@ export const api = {
   /** タスクを消し、タイトルだけをメモに残す。元のメモがあれば、そのメモに戻る。取り消せない。 */
   taskToMemo: (id: string) => request<{ memo: Memo; created: boolean }>("POST", `/api/tasks/${encodeURIComponent(id)}/memo`, {}),
   memoToTask: (id: string) => request<{ task: Task; created: boolean }>("POST", `/api/memos/${encodeURIComponent(id)}/task`, {}),
+
+  // メディアとブックマークは取り込みが作る。画面からは見て、直して、消すだけである。
+  listMedia: ({ limit, ...q }: MediaQuery = {}) => request<MediaList>("GET", `/api/media${query({ ...q, limit: limit?.toString() })}`),
+  getMedia: (id: string) => request<{ media: Media }>("GET", `/api/media/${encodeURIComponent(id)}`),
+  /** 送った項目だけを変える。tags は付け直し。 */
+  editMedia: (id: string, change: { title?: string; note?: string; tags?: string[] }) =>
+    request<{ media: Media }>("PATCH", `/api/media/${encodeURIComponent(id)}`, change),
+  /** 実体とサムネイルも消える。取り消せない。 */
+  deleteMedia: (id: string) => request<{ deleted: true }>("DELETE", `/api/media/${encodeURIComponent(id)}`),
+
+  listBookmarks: ({ limit, ...q }: BookmarkQuery = {}) =>
+    request<BookmarkList>("GET", `/api/bookmarks${query({ ...q, limit: limit?.toString() })}`),
+  getBookmark: (id: string) => request<{ bookmark: Bookmark }>("GET", `/api/bookmarks/${encodeURIComponent(id)}`),
+  editBookmark: (id: string, change: { title?: string; summary?: string; note?: string; tags?: string[] }) =>
+    request<{ bookmark: Bookmark }>("PATCH", `/api/bookmarks/${encodeURIComponent(id)}`, change),
+  deleteBookmark: (id: string) => request<{ deleted: true }>("DELETE", `/api/bookmarks/${encodeURIComponent(id)}`),
 
   search: (q: string) => request<SearchResult>("GET", `/api/search${query({ q })}`),
 

@@ -11,6 +11,9 @@ type Props = {
   memo: Memo;
   /** このメモから作ったタスクの id。あれば「ToDo済み」と出す。 */
   taskId?: string | null;
+  /** このメモから作ったメディアとブックマークの数。あれば行に出す。中身はメモを開くと見られる。 */
+  mediaCount?: number;
+  bookmarkCount?: number;
   /** 開いたメモを直したり消したりしたときに、一覧を読み直す。 */
   onChanged: () => void;
   trailing?: ReactNode;
@@ -19,11 +22,13 @@ type Props = {
 };
 
 /** メモの1行。本文は4行まで出し、押すとメモのダイアログを開く。 */
-export function MemoRow({ memo, taskId, onChanged, trailing, badge, leaving = false }: Props) {
+export function MemoRow({ memo, taskId, mediaCount = 0, bookmarkCount = 0, onChanged, trailing, badge, leaving = false }: Props) {
   const { openMemo } = useApp();
   const state = memoState(memo);
   const meta = [formatWhen(memo.createdAt), memoSource(memo)];
   if (memo.attachments.length) meta.push(`添付${memo.attachments.length}件`);
+  if (mediaCount) meta.push(`メディア${mediaCount}件`);
+  if (bookmarkCount) meta.push(`ブックマーク${bookmarkCount}件`);
   if (memo.tags.length) meta.push(tagText(memo.tags));
   if (state !== "UNPROCESSED") meta.push(MEMO_STATE_LABEL[state]);
   if (taskId) meta.push("ToDo済み");

@@ -24,7 +24,7 @@ import {
   newMemoId,
   type MemoState,
 } from "@/lib/memos";
-import type { Memo, MemoTaskIds, MemoView, Task } from "@/lib/types";
+import type { Memo, MemoList, MemoView, Task } from "@/lib/types";
 
 /** 一度に読む件数。サーバーの上限と同じ。古いメモは探すから引く。 */
 const LIMIT = 200;
@@ -41,7 +41,7 @@ export function InboxView() {
   const view: MemoView = params.get("view") === "archive" ? "archive" : "inbox";
   const stateParam = params.get("state");
   const state = MEMO_STATES.find((s) => s === stateParam) ?? null;
-  const [data, setData] = useState<{ memos: Memo[]; taskIds: MemoTaskIds } | null>(null);
+  const [data, setData] = useState<MemoList | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
   const load = useCallback(() => {
@@ -119,6 +119,8 @@ export function InboxView() {
             key={memo.id}
             memo={memo}
             taskId={data?.taskIds[memo.id]}
+            mediaCount={data?.mediaCounts[memo.id]}
+            bookmarkCount={data?.bookmarkCounts[memo.id]}
             onChanged={load}
             trailing={
               !data?.taskIds[memo.id] && (
