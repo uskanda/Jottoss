@@ -10,6 +10,8 @@ import { mcpServer, type CallApi } from "./mcp";
 import { suggestForNewTask, type Suggester } from "./suggest";
 import { reviewPending, sortTask, weeklyReview } from "./review";
 import { subscribe, unsubscribe, type Subscription } from "./notify";
+import { libraryRoutes } from "./library-routes";
+import { listBookmarks, listMedia } from "./library";
 import { memoRoutes } from "./memo-routes";
 import { createWebMemo, getMemo, listMemos } from "./memos";
 import { newId } from "./domain/id";
@@ -147,7 +149,12 @@ export function createApp(deps: Deps) {
     return c.json({ project: await updateProject(c.env.DB, c.req.param("id"), change, deps.now()) });
   });
 
-  app.get("/api/tags", async (c) => c.json({ tags: await listTags(c.env.DB) }));
+  // 種類を省くと、今までどおりタスク・プロジェクト・メモのタグを返す。メディアとブックマークのタグは kind で引く。
+  app.get("/api/tags", async (c) => {
+    const kind = c.req.query("kind");
+    if (kind !== undefined && kind !== "media" && kind !== "bookmark") return c.json({ error: "kind は media か bookmark にする" }, 400);
+    return c.json({ tags: await listTags(c.env.DB, kind) });
+  });
 
   // 今週見直すものがあるか。GET /api/review と違い、対象を選ばない。端末の「今やる」が帯を出すかを決めるのに使う。
   app.get("/api/review/pending", async (c) => c.json({ pending: await reviewPending(c.env.DB, deps.now()) }));
@@ -167,6 +174,9 @@ export function createApp(deps: Deps) {
 
   // メモ（Inbox）。端末の同期、添付、Web と Claude のメモの API、X のポストの読み取り。
   app.route("/api", memoRoutes({ now: () => deps.now().getTime(), xSource: deps.xSource ?? fxTwitter() }));
+
+  // メディア（画像と動画）とブックマーク（Web ページ）。取り込みのプログラムが作り、Web が一覧で見せる。
+  app.route("/api", libraryRoutes({ now: () => deps.now().getTime() }));
 
   // 「ToDoにする」。メモから元のメモの id を持つタスクを作る。メモはそのまま残す。
   // 同じメモから2回呼んでも、最初に作ったタスクを返す。
@@ -217,15 +227,19 @@ export function createApp(deps: Deps) {
     return c.json({ memo, created: original === null }, original ? 200 : 201);
   });
 
-  // メモとタスクを1つの語で探す。タスクはタイトル、メモは本文の部分一致で、状態に関係なく返す。
+  // メモ、タスク、メディア、ブックマークを1つの語で探す。タスクはタイトル、メモは本文の部分一致で、状態に関係なく返す。
+  // メディアとブックマークは、タイトル・補足文・要約文・URL の部分一致で、新しい50件までを返す。
   app.get("/api/search", async (c) => {
     const q = c.req.query("q")?.trim();
     if (!q) return c.json({ error: "q が要る" }, 400);
-    const [tasks, memos] = await Promise.all([
+    const page = { limit: SEARCH_LIMIT, cursor: null, tag: null, memoId: null };
+    const [tasks, memos, media, bookmarks] = await Promise.all([
       listTasks(c.env.DB, { status: null, q, project: null, tag: null, suggested: false }),
-      listMemos(c.env.DB, { view: "all", q, tag: null, excludeTag: null, limit: 50 }),
+      listMemos(c.env.DB, { view: "all", q, tag: null, excludeTag: null, limit: SEARCH_LIMIT }),
+      listMedia(c.env.DB, { ...page, q, kind: null, sourceUrl: null }),
+      listBookmarks(c.env.DB, { ...page, q, url: null }),
     ]);
-    return c.json({ tasks, memos });
+    return c.json({ tasks, memos, media: media.items, bookmarks: bookmarks.items });
   });
 
   // 週次レビューの通知。ブラウザは公開鍵で購読を作り、その購読をここに登録する。
@@ -295,6 +309,9 @@ async function readJson(req: Request): Promise<Body> {
 }
 
 const NO_TASK = "タスクが見つからない";
+
+/** 「探す」が、メモ・メディア・ブックマークのそれぞれで返す件数。 */
+const SEARCH_LIMIT = 50;
 
 /** 本文の最初の空でない行。タスクのタイトルに使うので、長すぎる行は切る。 */
 function firstLine(text: string): string {

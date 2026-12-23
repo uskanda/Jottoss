@@ -7,17 +7,31 @@ import { api } from "@/lib/api";
 import { splitTags } from "@/lib/tags";
 import { ToggleChip } from "./toggle-chip";
 
-/** タグの欄。打って入れるほか、使っているタグを押して付け外しできる。タスクとメモのダイアログで使う。 */
-export function TagField({ id, value, onChange }: { id: string; value: string; onChange: (text: string) => void }) {
+/** メディアとブックマークで、押して付けられるように出すタグの数。取り込みが付けるタグは多くなるので、よく使うものに絞る。 */
+const LIBRARY_TAGS = 12;
+
+type Props = {
+  id: string;
+  value: string;
+  onChange: (text: string) => void;
+  /** メディアかブックマークのタグを出すときに渡す。省くと、タスク・プロジェクト・メモのタグを出す。 */
+  kind?: "media" | "bookmark";
+};
+
+/** タグの欄。打って入れるほか、使っているタグを押して付け外しできる。タスク・メモ・メディア・ブックマークのダイアログで使う。 */
+export function TagField({ id, value, onChange, kind }: Props) {
   const [knownTags, setKnownTags] = useState<string[]>([]);
 
   // 使っているタグは後から出す。読めなくても、手で打てば付けられる。
   useEffect(() => {
-    api.listTags().then(
-      ({ tags }) => setKnownTags(tags.map((t) => t.name)),
+    api.listTags(kind).then(
+      ({ tags }) => {
+        const shown = kind ? [...tags].sort((a, b) => b.count - a.count).slice(0, LIBRARY_TAGS) : tags;
+        setKnownTags(shown.map((t) => t.name));
+      },
       () => {},
     );
-  }, []);
+  }, [kind]);
 
   const chosen = new Set(splitTags(value));
   const toggle = (name: string) => {

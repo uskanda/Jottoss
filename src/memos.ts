@@ -217,7 +217,10 @@ export async function applyDeviceChange({ db, files }: Stores, change: MemoDto):
   await removeFiles(files, dropped);
 }
 
-/** メモに削除の印を付け、本文、添付、送信の写し、タグを消す。 */
+/**
+ * メモに削除の印を付け、本文、添付、送信の写し、タグを消す。
+ * このメモから作ったメディアとブックマークは残し、元のメモを指す印だけを外す。
+ */
 async function deleteMemo({ db, files }: Stores, memo: MemoDto, deletedAt: number): Promise<void> {
   await db.batch([
     bumpRev(db),
@@ -225,6 +228,8 @@ async function deleteMemo({ db, files }: Stores, memo: MemoDto, deletedAt: numbe
     db.prepare("DELETE FROM memo_attachment WHERE memo_id = ?").bind(memo.id),
     db.prepare("DELETE FROM memo_delivery WHERE memo_id = ?").bind(memo.id),
     db.prepare("DELETE FROM memo_tag WHERE memo_id = ?").bind(memo.id),
+    db.prepare("UPDATE media SET source_memo_id = NULL WHERE source_memo_id = ?").bind(memo.id),
+    db.prepare("UPDATE bookmark SET source_memo_id = NULL WHERE source_memo_id = ?").bind(memo.id),
     sweepStatement(db),
   ]);
   await removeFiles(files, memo.attachments);

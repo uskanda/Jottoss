@@ -5,42 +5,66 @@ const LINKS = {
   task: { table: "task_tag", owner: "task_id" },
   project: { table: "project_tag", owner: "project_id" },
   memo: { table: "memo_tag", owner: "memo_id" },
+  media: { table: "media_tag", owner: "media_id" },
+  bookmark: { table: "bookmark_tag", owner: "bookmark_id" },
 } as const;
 
 export type Tagged = keyof typeof LINKS;
 
 export type TagState = "confirmed" | "suggested";
 
-/** SELECT の列として使う、タグの名前の JSON 配列。既定は確定したタグ。名前の順に並べる。 */
-export function tagsColumn(kind: Tagged, state: TagState = "confirmed"): string {
+/** タグを付けたもの。メディアとブックマークは、LLM が付けたタグも承認を待たずに確定で持つ。 */
+export type TagSource = "user" | "llm";
+
+/**
+ * SELECT の列として使う、タグの名前の JSON 配列。既定は確定したタグ。名前の順に並べる。
+ * source を渡すと、そのものが付けたタグだけにする。
+ */
+export function tagsColumn(kind: Tagged, state: TagState = "confirmed", source?: TagSource): string {
   const { table, owner } = LINKS[kind];
   return `(SELECT json_group_array(name) FROM (
     SELECT tag.name FROM ${table} l JOIN tag ON tag.id = l.tag_id
-    WHERE l.${owner} = ${kind}.id AND l.state = '${state}' ORDER BY tag.name
+    WHERE l.${owner} = ${kind}.id AND l.state = '${state}'${source ? ` AND l.source = '${source}'` : ""} ORDER BY tag.name
   ))`;
 }
 
 /**
- * 本人が付けたタグを、渡した名前の集合に置き換える。変更と同じ batch に入れる。
+ * 確定したタグを、渡した名前の集合に置き換える。変更と同じ batch に入れる。
  * 無い名前のタグは作り、どこからも使われなくなったタグは消す。
+ * 残るタグの付けたもの（source）は変えない。新しく付くタグは本人のタグになる。
  */
 export function retagStatements(db: D1Database, kind: Tagged, id: string, names: string[], now: Date): D1PreparedStatement[] {
   const { table, owner } = LINKS[kind];
   return [
-    db.prepare(`DELETE FROM ${table} WHERE ${owner} = ? AND state = 'confirmed'`).bind(id),
+    db
+      .prepare(
+        `DELETE FROM ${table} WHERE ${owner} = ? AND state = 'confirmed'
+         AND tag_id NOT IN (SELECT id FROM tag WHERE name IN (SELECT value FROM json_each(?)))`,
+      )
+      .bind(id, JSON.stringify(names)),
     ...addTagStatements(db, kind, id, names, now),
   ];
 }
 
-/** 本人が付けたタグに、渡した名前を足す。付いているタグはそのまま。無い名前のタグは作る。 */
-export function addTagStatements(db: D1Database, kind: Tagged, id: string, names: string[], now: Date): D1PreparedStatement[] {
+/**
+ * 確定したタグに、渡した名前を足す。無い名前のタグは作る。
+ * 付いているタグはそのままで、付けたもの（source）も変えない。
+ */
+export function addTagStatements(
+  db: D1Database,
+  kind: Tagged,
+  id: string,
+  names: string[],
+  now: Date,
+  source: TagSource = "user",
+): D1PreparedStatement[] {
   const { table, owner } = LINKS[kind];
   return [
     ...names.map((name) => db.prepare("INSERT OR IGNORE INTO tag (id, name) VALUES (?, ?)").bind(newId(now), name)),
     ...names.map((name) =>
       db
         .prepare(
-          `INSERT INTO ${table} (${owner}, tag_id, state, source) SELECT ?, id, 'confirmed', 'user' FROM tag WHERE name = ?
+          `INSERT INTO ${table} (${owner}, tag_id, state, source) SELECT ?, id, 'confirmed', '${source}' FROM tag WHERE name = ?
            ON CONFLICT (${owner}, tag_id) DO UPDATE SET state = 'confirmed'`,
         )
         .bind(id, name),
@@ -49,7 +73,7 @@ export function addTagStatements(db: D1Database, kind: Tagged, id: string, names
   ];
 }
 
-/** 本人が付けたタグから、渡した名前を外す。付いていない名前は無視する。 */
+/** 確定したタグから、渡した名前を外す。付いていない名前は無視する。 */
 export function removeTagStatements(db: D1Database, kind: Tagged, id: string, names: string[]): D1PreparedStatement[] {
   const { table, owner } = LINKS[kind];
   return [
@@ -65,10 +89,8 @@ export function removeTagStatements(db: D1Database, kind: Tagged, id: string, na
 
 /** どこからも使われなくなったタグを消す。承認待ちの提案が指しているタグは残す。 */
 export function sweepStatement(db: D1Database): D1PreparedStatement {
-  return db.prepare(
-    `DELETE FROM tag WHERE id NOT IN (SELECT tag_id FROM task_tag) AND id NOT IN (SELECT tag_id FROM project_tag)
-       AND id NOT IN (SELECT tag_id FROM memo_tag)`,
-  );
+  const unused = Object.values(LINKS).map(({ table }) => `id NOT IN (SELECT tag_id FROM ${table})`);
+  return db.prepare(`DELETE FROM tag WHERE ${unused.join(" AND ")}`);
 }
 
 /**
@@ -102,8 +124,25 @@ export function dismissStatements(db: D1Database, taskId: string, name: string):
 
 export type TagCount = { name: string; count: number };
 
-/** 使っているタグと、付いているタスク・プロジェクト・メモの数。 */
-export async function listTags(db: D1Database): Promise<TagCount[]> {
+/**
+ * 使っているタグと、付いている数。
+ * 種類を渡さなければ、タスク・プロジェクト・メモに付いた数を返す。タスクとメモのタグの欄と、タグの提案がこれを使う。
+ * メディアとブックマークのタグは LLM が多く付けるので、種類を渡したときだけ、その種類に付いた数を返す。
+ */
+export async function listTags(db: D1Database, kind?: "media" | "bookmark"): Promise<TagCount[]> {
+  if (kind) {
+    const { table, owner } = LINKS[kind];
+    // 実体の届いていないメディアは一覧に出ないので、数えない。
+    const listed = kind === "media" ? " AND media.mime_type IS NOT NULL" : "";
+    const { results } = await db
+      .prepare(
+        `SELECT tag.name, count(*) AS count FROM ${table} l
+         JOIN tag ON tag.id = l.tag_id JOIN ${kind} ON ${kind}.id = l.${owner}
+         WHERE l.state = 'confirmed'${listed} GROUP BY tag.id ORDER BY tag.name`,
+      )
+      .all<TagCount>();
+    return results;
+  }
   const { results } = await db
     .prepare(
       `SELECT name, count FROM (
@@ -118,7 +157,7 @@ export async function listTags(db: D1Database): Promise<TagCount[]> {
   return results;
 }
 
-// ここから下は HTTP の入力の検証で、タスク・プロジェクト・メモの API が使う。
+// ここから下は HTTP の入力の検証で、タグを持つものの API が使う。
 
 const TAG_MAX = 50;
 

@@ -7,7 +7,9 @@ import { api, UiError } from "@/lib/api";
 import { readOutbox, writeOutbox } from "@/lib/outbox";
 import { registerServiceWorker } from "@/lib/service-worker";
 import type { Project, Task } from "@/lib/types";
+import { BookmarkViewer, type OpenBookmark } from "./bookmark-viewer";
 import { ErrorBanner, type ShownError } from "./error-banner";
+import { MediaViewer, type OpenMedia } from "./media-viewer";
 import { MemoViewer, type OpenMemo } from "./memo-viewer";
 import { TaskEditor } from "./task-editor";
 
@@ -23,6 +25,10 @@ type AppState = {
   openEditor: (task: Task, onSaved: () => void) => void;
   /** メモのダイアログを開く。直したり消したりしたら onChanged を呼ぶ。 */
   openMemo: (id: string, onChanged: () => void) => void;
+  /** メディアのダイアログを開く。直したり消したりしたら onChanged を呼ぶ。 */
+  openMedia: (id: string, onChanged: () => void) => void;
+  /** ブックマークのダイアログを開く。 */
+  openBookmark: (id: string, onChanged: () => void) => void;
 };
 
 const AppContext = createContext<AppState | null>(null);
@@ -50,6 +56,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [outboxSent, setOutboxSent] = useState(0);
   const [editing, setEditing] = useState<{ task: Task; onSaved: () => void } | null>(null);
   const [viewing, setViewing] = useState<OpenMemo>(null);
+  const [viewingMedia, setViewingMedia] = useState<OpenMedia>(null);
+  const [viewingBookmark, setViewingBookmark] = useState<OpenBookmark>(null);
   const flushing = useRef(false);
 
   const showError = useCallback((e: unknown) => {
@@ -117,10 +125,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const openEditor = useCallback((task: Task, onSaved: () => void) => setEditing({ task, onSaved }), []);
   const openMemo = useCallback((id: string, onChanged: () => void) => setViewing({ id, onChanged }), []);
+  const openMedia = useCallback((id: string, onChanged: () => void) => setViewingMedia({ id, onChanged }), []);
+  const openBookmark = useCallback((id: string, onChanged: () => void) => setViewingBookmark({ id, onChanged }), []);
 
   const value = useMemo<AppState>(
-    () => ({ projects, loadProjects, dormantCount, setDormantCount, showError, outboxSent, openEditor, openMemo }),
-    [projects, loadProjects, dormantCount, setDormantCount, showError, outboxSent, openEditor, openMemo],
+    () => ({ projects, loadProjects, dormantCount, setDormantCount, showError, outboxSent, openEditor, openMemo, openMedia, openBookmark }),
+    [projects, loadProjects, dormantCount, setDormantCount, showError, outboxSent, openEditor, openMemo, openMedia, openBookmark],
   );
 
   return (
@@ -129,6 +139,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       {children}
       <TaskEditor editing={editing} onClose={() => setEditing(null)} />
       <MemoViewer open={viewing} onClose={() => setViewing(null)} />
+      <MediaViewer open={viewingMedia} onClose={() => setViewingMedia(null)} />
+      <BookmarkViewer open={viewingBookmark} onClose={() => setViewingBookmark(null)} />
     </AppContext>
   );
 }
