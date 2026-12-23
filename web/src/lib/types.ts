@@ -93,4 +93,59 @@ export type MemoView = "inbox" | "archive";
 /** ToDo にしたメモの id から、作ったタスクの id を引く表。 */
 export type MemoTaskIds = Record<string, string>;
 
-export type SearchResult = { tasks: Task[]; memos: Memo[] };
+/** `mediaCounts` と `bookmarkCounts` は、メモの id から、そのメモで作ったメディアとブックマークの数を引く表。0件のメモは載らない。 */
+export type MemoList = {
+  memos: Memo[];
+  taskIds: MemoTaskIds;
+  mediaCounts: Record<string, number>;
+  bookmarkCounts: Record<string, number>;
+};
+
+// メディア（画像と動画）とブックマーク（Web ページ）。サーバーの src/library-contract.ts と合わせる。日時は Unix 時刻のミリ秒。
+
+export type MediaKind = "image" | "video";
+
+export type Thumbnail = { mimeType: string; sizeBytes: number };
+
+export type Media = {
+  id: string;
+  /** 実体。一覧に出るものには必ずある。 */
+  file: { kind: MediaKind; mimeType: string; fileName: string; sizeBytes: number } | null;
+  /** 一覧に出す小さい画像。無ければ null。 */
+  thumbnail: Thumbnail | null;
+  /** 実体の取得元の URL。 */
+  sourceUrl: string | null;
+  /** 実体が載っていたページの URL（X のポストなど）。 */
+  pageUrl: string | null;
+  title: string;
+  /** 補足文。 */
+  note: string;
+  tags: string[];
+  /** tags のうち、取り込みのときに LLM が付けたもの。 */
+  llmTags: string[];
+  /** 元のメモの id。メモが消えていれば null。 */
+  sourceMemoId: string | null;
+  createdAt: number;
+  updatedAt: number;
+};
+
+export type Bookmark = {
+  id: string;
+  url: string;
+  title: string;
+  /** 要約文。 */
+  summary: string;
+  /** 補足文。 */
+  note: string;
+  thumbnail: Thumbnail | null;
+  tags: string[];
+  llmTags: string[];
+  sourceMemoId: string | null;
+  createdAt: number;
+  updatedAt: number;
+};
+
+export type MediaList = { media: Media[]; nextCursor: string | null };
+export type BookmarkList = { bookmarks: Bookmark[]; nextCursor: string | null };
+
+export type SearchResult = { tasks: Task[]; memos: Memo[]; media: Media[]; bookmarks: Bookmark[] };

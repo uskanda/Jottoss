@@ -38,6 +38,7 @@ import {
   type MemoQuery,
   type Stores,
 } from "./memos";
+import { countsFromMemos } from "./library";
 import { parseTags, TAGS_ERROR } from "./tags";
 import { taskIdsFromMemos } from "./tasks";
 import { readXPost, type PostSource } from "./xpost";
@@ -98,7 +99,9 @@ export function memoRoutes(deps: MemoDeps): App {
     const query = parseMemoQuery(c.req.query());
     if (typeof query === "string") return c.json({ error: query }, 400);
     const memos = await listMemos(c.env.DB, query);
-    return c.json<MemoListResponse>({ memos, taskIds: await taskIdsFromMemos(c.env.DB, memos.map((m) => m.id)) });
+    const ids = memos.map((m) => m.id);
+    const [taskIds, counts] = await Promise.all([taskIdsFromMemos(c.env.DB, ids), countsFromMemos(c.env.DB, ids)]);
+    return c.json<MemoListResponse>({ memos, taskIds, ...counts });
   });
 
   api.get("/memos/:id", async (c) => {

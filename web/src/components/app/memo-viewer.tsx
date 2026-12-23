@@ -19,9 +19,11 @@ import {
   memoState,
 } from "@/lib/memos";
 import { splitTags } from "@/lib/tags";
-import type { Memo, MemoAttachment, Task } from "@/lib/types";
+import type { Bookmark, Media, Memo, MemoAttachment, Task } from "@/lib/types";
 import { useApp } from "./app-provider";
+import { BookmarkRow, MediaRow } from "./library-row";
 import { TagField } from "./tag-field";
+import { StatusBadge } from "./task-row";
 
 export type OpenMemo = { id: string; onChanged: () => void } | null;
 
@@ -251,6 +253,8 @@ function MemoForm({
         </section>
       )}
 
+      <Derived memoId={memo.id} headingId={`${id}-derived`} onChanged={onChanged} onClose={onClose} />
+
       {memo.deliveries.length > 0 && (
         <section aria-labelledby={`${id}-deliveries`} className="grid gap-1">
           <h2 id={`${id}-deliveries`} className="text-sm font-medium">
@@ -303,6 +307,58 @@ function MemoForm({
         </Button>
       </DialogFooter>
     </form>
+  );
+}
+
+type DerivedProps = { memoId: string; headingId: string; onChanged: () => void; onClose: () => void };
+
+/**
+ * このメモから取り込みが作ったメディアとブックマーク。1件も無ければ何も出さない。
+ * 押すとメモのダイアログを閉じて、そのメディアやブックマークを開く。
+ */
+function Derived({ memoId, headingId, onChanged, onClose }: DerivedProps) {
+  const [derived, setDerived] = useState<{ media: Media[]; bookmarks: Bookmark[] } | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    Promise.all([api.listMedia({ memoId }), api.listBookmarks({ memoId })]).then(
+      ([m, b]) => setDerived({ media: m.media, bookmarks: b.bookmarks }),
+      (e: unknown) => {
+        // メモそのものは読めているので、ここだけ読めなかったことを伝える。
+        setFailed(true);
+        if (!(e instanceof UiError)) console.error(e);
+      },
+    );
+  }, [memoId]);
+
+  if (failed) {
+    return (
+      <p role="status" className="text-sm text-muted-foreground">
+        このメモから作ったメディアとブックマークを読み込めませんでした。メモを開き直すと、もう一度読み込みます。
+      </p>
+    );
+  }
+  if (!derived || derived.media.length + derived.bookmarks.length === 0) return null;
+  return (
+    <section aria-labelledby={headingId} className="grid gap-1">
+      <h2 id={headingId} className="text-sm font-medium">
+        このメモから作ったもの
+      </h2>
+      <ul>
+        {derived.media.map((media) => (
+          <MediaRow key={media.id} media={media} onChanged={onChanged} beforeOpen={onClose} badge={<StatusBadge>メディア</StatusBadge>} />
+        ))}
+        {derived.bookmarks.map((bookmark) => (
+          <BookmarkRow
+            key={bookmark.id}
+            bookmark={bookmark}
+            onChanged={onChanged}
+            beforeOpen={onClose}
+            badge={<StatusBadge>ブックマーク</StatusBadge>}
+          />
+        ))}
+      </ul>
+    </section>
   );
 }
 

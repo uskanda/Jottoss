@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useApp } from "@/components/app/app-provider";
+import { BookmarkRow, MediaRow } from "@/components/app/library-row";
 import { MemoRow } from "@/components/app/memo-row";
 import { PageTitle, StatusText } from "@/components/app/page-title";
 import { RestoreButton } from "@/components/app/restore-button";
@@ -10,29 +11,36 @@ import { StatusBadge, TaskRow } from "@/components/app/task-row";
 import { ToggleChip } from "@/components/app/toggle-chip";
 import { Input } from "@/components/ui/input";
 import { api } from "@/lib/api";
-import { STATUS_LABEL, type Memo, type Task } from "@/lib/types";
+import { STATUS_LABEL, type Bookmark, type Media, type Memo, type Task } from "@/lib/types";
 
 const DEBOUNCE_MS = 250;
 
-type Kind = "task" | "memo";
-const KINDS: { kind: Kind | null; label: string }[] = [
-  { kind: null, label: "すべて" },
-  { kind: "task", label: "ToDo" },
-  { kind: "memo", label: "メモ" },
-];
+const KINDS = [
+  { kind: null, label: "すべて", noun: "もの" },
+  { kind: "task", label: "ToDo", noun: "タスク" },
+  { kind: "memo", label: "メモ", noun: "メモ" },
+  { kind: "media", label: "メディア", noun: "メディア" },
+  { kind: "bookmark", label: "ブックマーク", noun: "ブックマーク" },
+] as const;
+type Kind = NonNullable<(typeof KINDS)[number]["kind"]>;
 
-type Hit = { kind: "task"; at: number; task: Task } | { kind: "memo"; at: number; memo: Memo };
+type Hit =
+  | { kind: "task"; at: number; task: Task }
+  | { kind: "memo"; at: number; memo: Memo }
+  | { kind: "media"; at: number; media: Media }
+  | { kind: "bookmark"; at: number; bookmark: Bookmark };
 
 /**
- * 探す。タスクはタイトル、メモは本文の一部で、状態に関係なく探す。新しい順に並べる。
- * 種類の絞り込みは ?kind=task か ?kind=memo で、リンクで開ける。
+ * 探す。タスクはタイトル、メモは本文、メディアとブックマークはタイトル・要約・補足文・URL の一部で、状態に関係なく探す。新しい順に並べる。
+ * 種類の絞り込みは ?kind=task、memo、media、bookmark で、リンクで開ける。
  */
 export function SearchView() {
   const { loadProjects, showError } = useApp();
   const router = useRouter();
   const pathname = usePathname();
   const kindParam = useSearchParams().get("kind");
-  const kind: Kind | null = kindParam === "task" || kindParam === "memo" ? kindParam : null;
+  const choice = KINDS.find((k) => k.kind === kindParam) ?? KINDS[0];
+  const kind: Kind | null = choice.kind;
   const [q, setQ] = useState("");
   const [result, setResult] = useState<{ q: string; hits: Hit[] } | null>(null);
   const seq = useRef(0);
@@ -46,6 +54,8 @@ export function SearchView() {
       const hits: Hit[] = [
         ...data.tasks.map((task) => ({ kind: "task" as const, at: Date.parse(task.created_at), task })),
         ...data.memos.map((memo) => ({ kind: "memo" as const, at: memo.createdAt, memo })),
+        ...data.media.map((media) => ({ kind: "media" as const, at: media.createdAt, media })),
+        ...data.bookmarks.map((bookmark) => ({ kind: "bookmark" as const, at: bookmark.createdAt, bookmark })),
       ].sort((a, b) => b.at - a.at);
       if (mine === seq.current) setResult({ q: query, hits }); // 後から打った語の結果を優先する
     },
@@ -60,7 +70,6 @@ export function SearchView() {
   const reload = () => run(q).catch(showError);
   const setKind = (next: Kind | null) => router.replace(next ? `${pathname}?kind=${next}` : pathname);
   const hits = result?.hits.filter((h) => !kind || h.kind === kind) ?? null;
-  const noun = kind === "task" ? "タスク" : kind === "memo" ? "メモ" : "タスクやメモ";
 
   return (
     <section aria-labelledby="search-title">
@@ -76,51 +85,67 @@ export function SearchView() {
         }}
       >
         <label htmlFor="search-input" className="sr-only">
-          タスクとメモを探す
+          タスク・メモ・メディア・ブックマークを探す
         </label>
         <Input
           id="search-input"
           type="search"
           enterKeyHint="search"
-          placeholder="タイトルやメモの一部"
+          placeholder="タイトルや本文の一部"
           value={q}
           onChange={(e) => setQ(e.target.value)}
           autoFocus
         />
       </form>
       <div role="group" aria-label="種類で絞り込む" className="flex flex-wrap gap-2 pb-2">
-        {KINDS.map((choice) => (
-          <ToggleChip key={choice.label} pressed={choice.kind === kind} onClick={() => setKind(choice.kind)}>
-            {choice.label}
+        {KINDS.map((k) => (
+          <ToggleChip key={k.label} pressed={k.kind === kind} onClick={() => setKind(k.kind)}>
+            {k.label}
           </ToggleChip>
         ))}
       </div>
       <ul aria-label="見つかったもの">
-        {hits?.map((hit) =>
-          hit.kind === "task" ? (
-            <TaskRow
-              key={`t-${hit.task.id}`}
-              task={hit.task}
-              onChanged={reload}
-              badge={<StatusBadge>ToDo・{STATUS_LABEL[hit.task.status]}</StatusBadge>}
-              trailing={hit.task.status !== "active" ? <RestoreButton task={hit.task} onRestored={reload} /> : null}
-            />
-          ) : (
-            <MemoRow
-              key={`m-${hit.memo.id}`}
-              memo={hit.memo}
-              onChanged={reload}
-              badge={<StatusBadge>{hit.memo.archivedAt != null ? "メモ・アーカイブ" : "メモ"}</StatusBadge>}
-            />
-          ),
-        )}
+        {hits?.map((hit) => {
+          switch (hit.kind) {
+            case "task":
+              return (
+                <TaskRow
+                  key={`t-${hit.task.id}`}
+                  task={hit.task}
+                  onChanged={reload}
+                  badge={<StatusBadge>ToDo・{STATUS_LABEL[hit.task.status]}</StatusBadge>}
+                  trailing={hit.task.status !== "active" ? <RestoreButton task={hit.task} onRestored={reload} /> : null}
+                />
+              );
+            case "memo":
+              return (
+                <MemoRow
+                  key={`m-${hit.memo.id}`}
+                  memo={hit.memo}
+                  onChanged={reload}
+                  badge={<StatusBadge>{hit.memo.archivedAt != null ? "メモ・アーカイブ" : "メモ"}</StatusBadge>}
+                />
+              );
+            case "media":
+              return <MediaRow key={`i-${hit.media.id}`} media={hit.media} onChanged={reload} badge={<StatusBadge>メディア</StatusBadge>} />;
+            case "bookmark":
+              return (
+                <BookmarkRow
+                  key={`b-${hit.bookmark.id}`}
+                  bookmark={hit.bookmark}
+                  onChanged={reload}
+                  badge={<StatusBadge>ブックマーク</StatusBadge>}
+                />
+              );
+          }
+        })}
       </ul>
       <StatusText>
         {!result || !hits
-          ? "寝かせや完了のタスク、アーカイブしたメモも含めて探します。"
+          ? "寝かせや完了のタスク、アーカイブしたメモ、メディア、ブックマークも含めて探します。"
           : hits.length
             ? `${hits.length}件`
-            : `「${result.q}」を含む${noun}はありません。`}
+            : `「${result.q}」を含む${choice.noun}はありません。`}
       </StatusText>
     </section>
   );

@@ -51,8 +51,16 @@ export type MemoDto = {
 
 /** `GET /api/memos?view=inbox|archive|all&q=…&tag=…&excludeTag=…&limit=…` */
 export type MemoView = "inbox" | "archive";
-/** `taskIds` は、ToDo にしたメモの id から、作ったタスクの id を引く表。端末の同期の型には入れない。 */
-export type MemoListResponse = { memos: MemoDto[]; taskIds: Record<string, string> };
+/**
+ * `taskIds` は、ToDo にしたメモの id から、作ったタスクの id を引く表。端末の同期の型には入れない。
+ * `mediaCounts` と `bookmarkCounts` は、メモの id から、そのメモで作ったメディアとブックマークの数を引く表。0件のメモは載せない。
+ */
+export type MemoListResponse = {
+  memos: MemoDto[];
+  taskIds: Record<string, string>;
+  mediaCounts: Record<string, number>;
+  bookmarkCounts: Record<string, number>;
+};
 
 /** `GET /api/memos/:id`。`taskId` は、このメモから作ったタスクの id。 */
 export type MemoDetailResponse = { memo: MemoDto; taskId: string | null };
@@ -85,11 +93,18 @@ export type SyncResponse = { cursor: number; changes: MemoDto[] };
 // --- Xのポスト ---
 // 端末の `XPost`（shared の xpost パッケージ）と同じ項目にする。
 
-/** ポストの画像か動画の1つ。`key` は X API の media_key と同じ形。`urls` は取得を試す順。 */
-export type XMediaDto = { key: string; video: boolean; urls: string[] };
+/**
+ * ポストの画像か動画の1つ。`key` は X API の media_key と同じ形。`urls` は取得を試す順。
+ * `thumbnailUrl` は動画と GIF の静止画の URL で、取り込みがメディアのサムネイルに使う。端末は読まない。
+ */
+export type XMediaDto = { key: string; video: boolean; urls: string[]; thumbnailUrl?: string };
 
-/** ポストから取り込むもの。`links` は短縮を解いたリンク先の URL。 */
-export type XPostDto = { id: string; media: XMediaDto[]; links: string[] };
+/**
+ * ポストから取り込むもの。`links` は短縮を解いたリンク先の URL。
+ * `text`・`authorName`・`authorHandle` は本文と書いた人で、取り込みがメディアのタイトルと補足文に使う。端末は読まない。
+ * 読んだ先の応答に無ければ付かない。
+ */
+export type XPostDto = { id: string; media: XMediaDto[]; links: string[]; text?: string; authorName?: string; authorHandle?: string };
 
 /** 端末の `XFailure` のうち、サーバーが返すもの。TEMPORARY は後で取り込み直す。 */
 export type XReadFailure = "TEMPORARY" | "PERMANENT";
