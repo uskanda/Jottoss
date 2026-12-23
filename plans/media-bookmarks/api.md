@@ -115,7 +115,7 @@ type MediaDto = {
 { "attachmentId": "<添付の id>" }
 ```
 
-添付の種類・名前・大きさをそのまま引き継ぐ。添付は残り、メディアは写しを持つので、後でメモや添付を消してもメディアは残る。
+添付の種類・名前・大きさをそのまま引き継ぐ。添付は残り、メディアは別の写しを持つ。後で添付を外しても、メモを消しても、メディアの実体は残る。
 応答は `{ "media": MediaDto }` である。
 
 | 状態 | 場合 |
@@ -280,6 +280,24 @@ LLM にタグを作らせるときは、この一覧を渡して今あるタグ�
 `GET /api/search?q=` の応答に、`media`（`MediaDto[]`）と `bookmarks`（`BookmarkDto[]`）を足す。
 それぞれ新しい50件までである。今までの `tasks` と `memos` は変えない。
 
+## メモからたどる
+
+`GET /api/memos` の応答に、メモの id から数を引く表を2つ足す。今までの `memos` と `taskIds` は変えない。
+
+```ts
+type MemoListResponse = {
+  memos: MemoDto[];
+  taskIds: Record<string, string>;
+  /** そのメモから作った、実体の届いているメディアの数。0件のメモは載せない。 */
+  mediaCounts: Record<string, number>;
+  /** そのメモから作ったブックマークの数。0件のメモは載せない。 */
+  bookmarkCounts: Record<string, number>;
+};
+```
+
+そのメモのメディアとブックマークそのものは、`GET /api/media?memoId=<id>` と `GET /api/bookmarks?memoId=<id>` で引く。
+数えるのは `sourceMemoId` がそのメモのものだけである。同じ URL を2件目のメモから送ったときは、最初のメモにだけ数える。
+
 ## X のポスト
 
 `GET /api/x/posts/:id` の `post` に、任意の項目を3つ足す。メディアのタイトルや補足文に使える。
@@ -308,11 +326,15 @@ FxTwitter の応答に無ければ、その項目は付かない。足す前に�
 3. 実体を取得し、応答の `media.id` に `PUT /api/media/:id/file` で送る。メモの添付にもしてあるなら、`POST /api/media/:id/file` で添付から写す。
 4. LLM のタグは `POST /api/media/:id/tags` に `tagSource: "llm"` を付けて足す。
 5. 動画には `PUT /api/media/:id/thumbnail` でサムネイルを送る。
-6. 元のメモに「処理済み」を付ける。
+6. 添付から写したなら、`media.file` が入った応答を確かめてから、`DELETE /api/memos/:id/attachments/:attachmentId` で添付を外す。
+7. 元のメモに「処理済み」を付ける。
 
 実体の届かないまま24時間たったメディアは、毎日の処理が消す。途中で止まった取り込みは、24時間以内なら同じ `sourceUrl` で続けられる。
 
 ## 変えていない API
 
-メモ、添付、同期の API（`/api/memos`、`/api/attachments`、`/api/sync`）は変えていない。
-`/api/x/posts`・`/api/tags`・`/api/search` には、上に書いた項目と引数を足しただけである。今までの項目の名前と中身は変えていない。
+添付と同期の API（`/api/attachments`、`/api/sync`）は変えていない。メモを作る・直す・消す API も変えていない。
+`GET /api/memos`・`/api/x/posts`・`/api/tags`・`/api/search` には、上に書いた項目と引数を足しただけである。今までの項目の名前と中身は変えていない。
+
+メディアに保存した画像や動画をメモの添付から外すときは、今までの `DELETE /api/memos/:id/attachments/:attachmentId` を使う。
+この API は、送信を始めたメモには 409 を返し、本文が空で添付が最後の1つのメモには 400 を返す。
