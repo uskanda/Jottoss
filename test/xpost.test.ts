@@ -122,3 +122,25 @@ describe("サーバーでのポストの読み取り", () => {
     expect(fx.calls()).toBe(0);
   });
 });
+
+describe("ポストの本文と書いた人", () => {
+  it("ポストの本文と書いた人を、任意の項目として返す", async () => {
+    const jt = memoApp("2026-12-24T01:00:00Z", { xSource: fxTwitter(async () => new Response(JSON.stringify(fxPhotos))) });
+    const read = await jt.xPost(ID);
+    expect(read.body.source).toBe("fxtwitter");
+    expect(read.body.post).toMatchObject({
+      id: ID,
+      links: ["https://example.com/article", "https://x.com/other/status/1700000000000000000"],
+      text: "写真2枚と記事 https://example.com/article #tag",
+      authorName: "someone",
+      authorHandle: "someone",
+    });
+    expect(read.body.post.media).toHaveLength(2);
+    // キャッシュから返すときも同じ項目を返す。
+    expect((await jt.xPost(ID)).body.post).toEqual(read.body.post);
+
+    // 本文や書いた人の無い応答でも読める。無い項目は付けない。
+    const bare = memoApp("2026-12-24T01:00:00Z", { xSource: fxTwitter(async () => new Response(JSON.stringify({ tweet: { text: 1, author: "x" } }))) });
+    expect((await bare.xPost("1800000000000000009")).body.post).toEqual({ id: "1800000000000000009", media: [], links: [] });
+  });
+});
