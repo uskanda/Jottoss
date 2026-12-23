@@ -96,7 +96,7 @@ type MediaDto = {
 | `content-type` | ファイルの種類。`image/*` か `video/*` だけを受ける |
 | `content-length` | 要る。分割転送（chunked）は受けない |
 | 大きさ | 100MB（104857600バイト）まで |
-| `?fileName=` | 保存するときの名前。200字まで。省くと `id` になる |
+| `?fileName=` | 保存するときの名前。200字を超える分は切る。省くと `id` になる |
 
 応答は `{ "media": MediaDto }` である。
 
@@ -130,7 +130,7 @@ type MediaDto = {
 
 ### `PUT`・`GET`・`DELETE /api/media/:id/thumbnail`
 
-一覧に出す小さい画像である。付けなくてもよい。動画には付けることを勧める（X の動画なら `thumbnail_url` の画像）。
+一覧に出す小さい画像である。付けなくてもよい。動画には付けることを勧める（X の動画なら、ポストの `media` の `thumbnailUrl` の画像）。
 `PUT` は `image/*` だけを 5MB（5242880バイト）まで受ける。`content-length` が要るのは実体と同じである。
 `PUT` と `DELETE` の応答は `{ "media": MediaDto }` である。
 
@@ -308,8 +308,16 @@ type MemoListResponse = {
 | `authorName` | 書いた人の表示名 |
 | `authorHandle` | 書いた人のアカウント名。`@` は付かない |
 
+`post.media` の各要素にも、任意の項目を1つ足す。
+
+| 項目 | 中身 |
+|---|---|
+| `thumbnailUrl` | 動画と GIF の静止画の URL。`twimg.com` の下の画像だけである。画像（`video: false`）には付かない |
+
+メディアのサムネイルには、この URL の画像を取得して `PUT /api/media/:id/thumbnail` で送る。
+
 FxTwitter の応答に無ければ、その項目は付かない。足す前にキャッシュしたポスト（7日まで）にも付かない。
-今までの `id`・`media`・`links` は変えない。
+今までの `id`・`media`・`links` と、`media` の `key`・`video`・`urls` は変えない。
 
 ## 取り込みの流れ
 
