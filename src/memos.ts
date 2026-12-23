@@ -183,17 +183,16 @@ export async function applyDeviceChange({ db, files }: Stores, change: MemoDto):
           change.archivedAt,
         ),
     );
-    const kept = new Set(change.attachments.map((a) => a.id));
-    dropped = (existing?.attachments ?? []).filter((a) => !kept.has(a.id));
+    dropped = await droppedByDevice(db, existing, change);
     for (const a of dropped) statements.push(db.prepare("DELETE FROM memo_attachment WHERE id = ?").bind(a.id));
     for (const a of change.attachments) {
       // 実体が先に届いていれば行はすでにあり、stored は 1 のまま残る。
       statements.push(
         db
           .prepare(
-            `INSERT INTO memo_attachment (id, memo_id, mime_type, file_name, size_bytes, stored) VALUES (?, ?, ?, ?, ?, 0)
+            `INSERT INTO memo_attachment (id, memo_id, mime_type, file_name, size_bytes, stored, device_known) VALUES (?, ?, ?, ?, ?, 0, 1)
              ON CONFLICT(id) DO UPDATE SET memo_id = excluded.memo_id, mime_type = excluded.mime_type,
-               file_name = excluded.file_name, size_bytes = excluded.size_bytes`,
+               file_name = excluded.file_name, size_bytes = excluded.size_bytes, device_known = 1`,
           )
           .bind(a.id, change.id, a.mimeType, a.fileName, a.sizeBytes),
       );
@@ -202,6 +201,10 @@ export async function applyDeviceChange({ db, files }: Stores, change: MemoDto):
     statements.push(
       db.prepare(`UPDATE memo SET evaluated = MAX(evaluated, ?), rev = ${REV} WHERE id = ?`).bind(change.evaluated ? 1 : 0, change.id),
     );
+    // 本文で負けても、端末が一覧に載せた添付は、端末が知っているものになる。
+    for (const a of change.attachments) {
+      statements.push(db.prepare("UPDATE memo_attachment SET device_known = 1 WHERE id = ? AND memo_id = ?").bind(a.id, change.id));
+    }
   }
 
   // 送信の状態は端末だけが書くので、常に届いた内容にする。
@@ -215,6 +218,22 @@ export async function applyDeviceChange({ db, files }: Stores, change: MemoDto):
   }
   await db.batch(statements);
   await removeFiles(files, dropped);
+}
+
+/**
+ * 端末の一覧に無いので消す添付。端末が知っている添付だけを消す。
+ * サーバーの外のプログラムが置いた添付は、端末が受け取る前に古い一覧が届いても残す。
+ */
+async function droppedByDevice(db: D1Database, existing: MemoDto | null, change: MemoDto): Promise<AttachmentDto[]> {
+  const kept = new Set(change.attachments.map((a) => a.id));
+  const missing = (existing?.attachments ?? []).filter((a) => !kept.has(a.id));
+  if (missing.length === 0) return [];
+  const { results } = await db
+    .prepare("SELECT id FROM memo_attachment WHERE memo_id = ? AND device_known = 1")
+    .bind(change.id)
+    .all<{ id: string }>();
+  const known = new Set(results.map((r) => r.id));
+  return missing.filter((a) => known.has(a.id));
 }
 
 /** メモに削除の印を付け、本文、添付、送信の写し、タグを消す。 */
@@ -343,16 +362,24 @@ export async function putAttachment(
 ): Promise<PutResult> {
   if (!isSupportedMimeType(input.mimeType)) return { error: "画像、PDF、MP4の動画以外は受け付けない", status: 400 };
   if (input.data.byteLength > MAX_ATTACHMENT_BYTES) return { error: "添付は25MBまで", status: 413 };
-  if ((await getMemo(db, input.memoId))?.deletedAt != null) return { error: "メモは削除されている", status: 409 };
+  const memo = await getMemo(db, input.memoId);
+  if (memo?.deletedAt != null) return { error: "メモは削除されている", status: 409 };
   await files.put(input.id, input.data, { httpMetadata: { contentType: input.mimeType } });
-  await db
-    .prepare(
-      `INSERT INTO memo_attachment (id, memo_id, mime_type, file_name, size_bytes, stored) VALUES (?, ?, ?, ?, ?, 1)
-       ON CONFLICT(id) DO UPDATE SET stored = 1, mime_type = excluded.mime_type, file_name = excluded.file_name,
-         size_bytes = excluded.size_bytes`,
-    )
-    .bind(input.id, input.memoId, input.mimeType, input.fileName, input.data.byteLength)
-    .run();
+  const statements = [
+    db
+      .prepare(
+        `INSERT INTO memo_attachment (id, memo_id, mime_type, file_name, size_bytes, stored) VALUES (?, ?, ?, ?, ?, 1)
+         ON CONFLICT(id) DO UPDATE SET stored = 1, mime_type = excluded.mime_type, file_name = excluded.file_name,
+           size_bytes = excluded.size_bytes`,
+      )
+      .bind(input.id, input.memoId, input.mimeType, input.fileName, input.data.byteLength),
+  ];
+  // 既にあるメモに新しい実体が加わったら、端末に届くよう更新日時を1ミリ秒だけ進める。
+  // 今の時刻にしないのは、同じ添付を先に送った端末の、後から届く本文の編集に勝たないためである。
+  if (memo && !memo.attachments.some((a) => a.id === input.id && a.stored)) {
+    statements.push(bumpRev(db), db.prepare(`UPDATE memo SET updated_at = updated_at + 1, rev = ${REV} WHERE id = ?`).bind(memo.id));
+  }
+  await db.batch(statements);
   return { ok: true };
 }
 
