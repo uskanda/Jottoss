@@ -144,3 +144,43 @@ describe("ポストの本文と書いた人", () => {
     expect((await bare.xPost("1800000000000000009")).body.post).toEqual({ id: "1800000000000000009", media: [], links: [] });
   });
 });
+
+describe("動画のサムネイル", () => {
+  const read = (body: unknown) => memoApp("2026-12-24T01:00:00Z", { xSource: fxTwitter(async () => new Response(JSON.stringify(body))) });
+
+  it("動画とGIFのサムネイルのURLを、任意の項目として返す", async () => {
+    const video = await read(fxVideo).xPost("1800000000000000002");
+    expect(video.body.post.media).toEqual([
+      {
+        key: "7_1800000000000000020",
+        video: true,
+        urls: [
+          "https://video.twimg.com/ext_tw_video/1800000000000000020/pu/vid/1920x1080/high.mp4?tag=14",
+          "https://video.twimg.com/ext_tw_video/1800000000000000020/pu/vid/1280x720/mid.mp4?tag=14",
+          "https://video.twimg.com/ext_tw_video/1800000000000000020/pu/vid/480x270/low.mp4?tag=14",
+        ],
+        thumbnailUrl: "https://pbs.twimg.com/ext_tw_video_thumb/1800000000000000020/pu/img/thumb.jpg",
+      },
+      {
+        key: "16_1800000000000000021",
+        video: true,
+        urls: ["https://video.twimg.com/tweet_video/GIF.mp4"],
+        thumbnailUrl: "https://pbs.twimg.com/tweet_video_thumb/GIF.jpg",
+      },
+    ]);
+
+    // 画像には付けない。
+    expect((await read(fxPhotos).xPost(ID)).body.post.media).toEqual([
+      { key: "3_1800000000000000010", video: false, urls: ["https://pbs.twimg.com/media/AAAA.jpg?name=orig"] },
+      { key: "3_1800000000000000011", video: false, urls: ["https://pbs.twimg.com/media/BBBB.png?name=orig"] },
+    ]);
+
+    // twimg.com の下にない URL は、取得させないので付けない。
+    const outside = {
+      tweet: { media: { all: [{ type: "video", id: "30", url: "https://video.twimg.com/a.mp4", thumbnail_url: "https://evil.example.com/t.jpg" }] } },
+    };
+    expect((await read(outside).xPost("1800000000000000003")).body.post.media).toEqual([
+      { key: "7_30", video: true, urls: ["https://video.twimg.com/a.mp4"] },
+    ]);
+  });
+});
