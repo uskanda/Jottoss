@@ -1,6 +1,6 @@
-.PHONY: verify typecheck lint test web dev web-dev deploy
+.PHONY: verify typecheck lint test cli-test web dev web-dev deploy
 
-verify: typecheck lint web test
+verify: typecheck lint web test cli-test
 
 typecheck:
 	./node_modules/.bin/tsc -p .
@@ -16,6 +16,10 @@ web:
 
 test: web
 	./node_modules/.bin/vitest run
+
+# CLI のテストは Workers ではなく Node で動かす。
+cli-test:
+	node --test 'cli/*.test.ts'
 
 dev: web
 	./node_modules/.bin/wrangler d1 migrations apply jottoss --local

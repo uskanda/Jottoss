@@ -121,12 +121,33 @@ Googleカレンダー同期の値は、`wrangler.toml` ではなく Worker の S
 alias jt="node ~/Apps/jottoss/cli/jt.ts"
 ```
 
-設定は `~/.config/jottoss/config.json` に置く。
-環境変数 `JOTTOSS_CONFIG` で別のファイルを指定できる。
+接続先の正は、1Passwordの保管庫`aimac`の項目`jottoss`である。mac-serverの定期実行と同じ項目を使う。
+
+| 欄 | 中身 |
+| --- | --- |
+| `JOTTOSS_URL` | `https://jottoss.uskan.dev` |
+| `JOTTOSS_CLIENT_ID` | Service Token の Client ID |
+| `JOTTOSS_CLIENT_SECRET` | Service Token の Client Secret |
+
+aiminiでは、mac-serverの`deploy`がこの項目から`~/.config/jottoss/env`（usknの0600）を書き、`jt`はそれを読む。
+実行時に1Passwordへ接続しないので、解錠の確認が要らず、エージェントからも動く。
+値を変える場所は1Passwordだけで、次の`deploy`でファイルに反映される。
+
+`jt`は次の順に探し、最初に見つかったものを使う。
+
+1. 環境変数`JOTTOSS_URL`（と`JOTTOSS_CLIENT_ID`、`JOTTOSS_CLIENT_SECRET`）。`op run`で渡すときに使う。
+2. 環境変数`JOTTOSS_CONFIG`で指した設定ファイル。読めなければ失敗する。
+3. `~/.config/jottoss/config.json`。ローカルの`make dev`に向けるときは、URLだけを書く。
+4. `~/.config/jottoss/env`。mac-serverの`deploy`が書く。
+5. `op item get jottoss --vault aimac`。mac-serverの無いマシン向けで、解錠の確認が要る。
+   60秒待っても解錠されなければ、`jt`は失敗して終わる。
 
 ```json
-{ "url": "https://jottoss.uskan.dev", "clientId": "<Service Token の Client ID>", "clientSecret": "<Client Secret>" }
+{ "url": "http://localhost:8787" }
 ```
+
+以前のService Tokenを書いた`config.json`が残っていると、`env`より先にそちらを読む。
+`deploy`で`env`ができたことを確かめてから、`rm ~/.config/jottoss/config.json`で消す。
 
 ローカルの `wrangler dev` に向けるときは `{"url": "http://localhost:8787"}` だけでよい。
 | コマンド | 用途 |
@@ -259,4 +280,4 @@ Google 側の操作は本人が行う。
 5. CLI 用の Service Token を発行し、同じアプリに、アクションが Service Auth のポリシーで許可する。
    Allow のポリシーに Service Token を入れても、ログイン画面に飛ばされる。
 6. `wrangler.toml` の `ACCESS_TEAM_DOMAIN` と `ACCESS_AUD` を設定し、もう一度 `make deploy` する。
-7. Service Token を `~/.config/jottoss/config.json` に置き、`jt ls` が通ることを確かめる。
+7. Service Token を1Passwordの保管庫`aimac`の項目`jottoss`に入れ、mac-server の `deploy` の後で `jt ls` が通ることを確かめる。
