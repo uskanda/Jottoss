@@ -121,8 +121,19 @@ class AppContainer(
         )
     }
 
-    /** Redirects are not followed: Cloudflare Access answers a wrong service token with one (see HttpSyncApi). */
-    private val syncHttp by lazy { HttpClient(OkHttp) { followRedirects = false } }
+    /**
+     * Redirects are not followed: Cloudflare Access answers a wrong service token with one (see HttpSyncApi).
+     * OkHttp waits 10 seconds for an answer by default; the server can take longer for a request of many memos.
+     */
+    private val syncHttp by lazy {
+        HttpClient(OkHttp) {
+            followRedirects = false
+            install(HttpTimeout) {
+                requestTimeoutMillis = SYNC_TIMEOUT_MILLIS
+                socketTimeoutMillis = SYNC_TIMEOUT_MILLIS
+            }
+        }
+    }
 
     val sync by lazy {
         SyncEngine(
@@ -273,6 +284,7 @@ class AppContainer(
     private companion object {
         const val LLM_TIMEOUT_MILLIS = 60_000L
         const val X_TIMEOUT_MILLIS = 120_000L
+        const val SYNC_TIMEOUT_MILLIS = 60_000L
     }
 }
 

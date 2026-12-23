@@ -84,8 +84,10 @@ class SyncEngine(
         mutex.withLock {
             val server = api() ?: return SyncOutcome.NotConfigured
             try {
-                // A second pass sends back the device's content when a late edit from the web was refused.
-                if (pass(server)) pass(server)
+                // Further passes send the rest of a large first sync, and the device's content when a late edit from the
+                // web was refused.
+                var passes = 1
+                while (pass(server) && passes < MAX_PASSES) passes++
                 putMeta(META_LAST_SUCCESS, clock.nowMillis().toString())
                 putMeta(META_LAST_ERROR, "")
                 SyncOutcome.Success
@@ -96,17 +98,21 @@ class SyncEngine(
             }
         }
 
-    /** One round trip. Returns true when the device has more to send right away. */
+    /**
+     * One round trip with at most [MAX_CHANGES_PER_REQUEST] memos, so that the server answers before the time limit
+     * even on the first sync of many memos. Returns true when the device has more to send right away.
+     */
     private suspend fun pass(server: SyncApi): Boolean {
         uploadAttachments(server)
 
         val names = db.destinationDao().all().associate { it.id to it.name }
-        val outgoing =
+        val pending =
             db
                 .memoDao()
                 .allMemos()
-                .filter { it.toDto(names).digest() != it.memo.syncedDigest }
-                .map { it.toDto(names) }
+                .map { it to it.toDto(names) }
+                .filter { (details, dto) -> dto.digest() != details.memo.syncedDigest }
+        val outgoing = pending.take(MAX_CHANGES_PER_REQUEST).map { it.second }
         val tombstones = db.syncDao().tombstones()
         val deletions =
             tombstones.map {
@@ -126,7 +132,7 @@ class SyncEngine(
 
         outgoing.forEach { db.memoDao().setSyncedDigest(it.id, it.digest()) }
         tombstones.forEach { db.syncDao().deleteTombstone(it.memoId) }
-        var sendAgain = false
+        var sendAgain = pending.size > outgoing.size
         response.changes.forEach { change -> if (applyRemote(server, change, names)) sendAgain = true }
         putMeta(META_CURSOR, response.cursor.toString())
         return sendAgain
@@ -253,6 +259,12 @@ class SyncEngine(
     companion object {
         /** Larger files are not sent (sync spec, "添付の大きさの上限"). */
         const val MAX_ATTACHMENT_BYTES = 25L * 1024 * 1024
+
+        /** The server takes a few hundred milliseconds a memo, so one request carries this many at most. */
+        const val MAX_CHANGES_PER_REQUEST = 20
+
+        /** Bounds one sync: 50 requests carry 1,000 memos. What is left goes out with the next sync. */
+        private const val MAX_PASSES = 50
         private const val META_CURSOR = "cursor"
         private const val META_LAST_SUCCESS = "lastSuccessAt"
         private const val META_LAST_ERROR = "lastError"
