@@ -142,6 +142,19 @@ class SyncEngineTest {
         }
 
     @Test
+    fun manyMemosGoOutInSeveralSmallRequests() =
+        runBlocking {
+            val ids = (1..45).map { capture("メモ$it") }
+
+            sync()
+
+            assertEquals(ids.toSet(), server.visible().map { it.id }.toSet())
+            val sizes = server.requests.map { it.changes.size }
+            assertTrue("requests: $sizes", sizes.all { it <= 20 })
+            assertEquals(45, sizes.sum())
+        }
+
+    @Test
     fun aVideoAttachmentIsSentWithItsType() =
         runBlocking {
             disk["/files/clip.mp4"] = ByteArray(9) { 7 }
