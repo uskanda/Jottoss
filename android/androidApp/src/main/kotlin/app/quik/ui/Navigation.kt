@@ -77,7 +77,6 @@ sealed interface Screen {
 
     data class MemoDetail(
         val id: String,
-        val chooseDestination: Boolean = false,
     ) : Screen
 
     /** A memo that search found and the device no longer has. */
@@ -92,22 +91,6 @@ sealed interface Screen {
     data object Archive : Screen
 
     data object Settings : Screen
-
-    data object SyncSettings : Screen
-
-    data object XSettings : Screen
-
-    data object Destinations : Screen
-
-    data class DestinationEdit(
-        val id: String?,
-    ) : Screen
-
-    data object Rules : Screen
-
-    data class RuleEdit(
-        val id: String?,
-    ) : Screen
 }
 
 class Navigator(
@@ -177,17 +160,11 @@ fun AppRoot(nav: Navigator) {
                                 Screen.Tab.SEARCH -> SearchScreen(nav)
                             }
                         }
-                    is Screen.MemoDetail -> MemoDetailScreen(screen.id, nav, chooseDestination = screen.chooseDestination)
+                    is Screen.MemoDetail -> MemoDetailScreen(screen.id, nav)
                     is Screen.FoundMemo -> FoundMemoScreen(screen.memo, nav)
                     is Screen.TaskDetail -> TaskDetailScreen(screen.task, nav)
                     Screen.Archive -> ArchiveScreen(nav)
                     Screen.Settings -> SettingsScreen(nav)
-                    Screen.SyncSettings -> SyncSettingsScreen(nav)
-                    Screen.XSettings -> XSettingsScreen(nav)
-                    Screen.Destinations -> DestinationsScreen(nav)
-                    is Screen.DestinationEdit -> DestinationEditScreen(screen.id, nav)
-                    Screen.Rules -> RulesScreen(nav)
-                    is Screen.RuleEdit -> RuleEditScreen(screen.id, nav)
                 }
                 SnackbarHost(host, modifier = Modifier.align(Alignment.BottomCenter))
             }
@@ -207,20 +184,20 @@ private fun TabBar(
     current: Screen.Tab,
     onSelect: (Screen.Tab) -> Unit,
 ) {
-    val dao =
+    val outbox =
         LocalContext.current.container.db
-            .deliveryDao()
-    val awaiting by dao.observeCount("AWAITING_CONFIRMATION").collectAsState(initial = 0)
-    val failed by dao.observeCount("FAILED").collectAsState(initial = 0)
+            .outboxDao()
+    val ops by outbox.observeAll().collectAsState(initial = emptyList())
+    val failed = ops.count { it.failed }
     HorizontalDivider(thickness = Dp.Hairline, color = MaterialTheme.colorScheme.outlineVariant)
     NavigationBar(windowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom), tonalElevation = Tokens.flat) {
         Screen.Tab.entries.forEach { tab ->
-            val waiting = if (tab == Screen.Tab.INBOX) awaiting + failed else 0
+            val waiting = if (tab == Screen.Tab.INBOX) failed else 0
             NavigationBarItem(
                 selected = tab == current,
                 onClick = { if (tab != current) onSelect(tab) },
                 icon = {
-                    BadgedBox(badge = { if (waiting > 0) WaitingBadge(awaiting, failed) }) {
+                    BadgedBox(badge = { if (waiting > 0) FailedBadge(waiting) }) {
                         Icon(painterResource(tab.icon), contentDescription = null)
                     }
                 },
@@ -238,18 +215,14 @@ private fun TabBar(
     }
 }
 
-/** How many memos in the Inbox wait for the user. The count is in a quiet colour: it informs, it does not urge. */
+/** How many changes the server refused: they wait in 設定 for the user to send again or drop. */
 @Composable
-private fun WaitingBadge(
-    awaiting: Int,
-    failed: Int,
-) {
-    val spoken = listOfNotNull("確認待ち ${awaiting}件".takeIf { awaiting > 0 }, "失敗 ${failed}件".takeIf { failed > 0 }).joinToString("、")
+private fun FailedBadge(failed: Int) {
     Badge(
         containerColor = MaterialTheme.colorScheme.primary,
         contentColor = MaterialTheme.colorScheme.onPrimary,
-        modifier = Modifier.semantics { contentDescription = spoken },
-    ) { Text("${awaiting + failed}") }
+        modifier = Modifier.semantics { contentDescription = "送れなかった変更 ${failed}件" },
+    ) { Text("$failed") }
 }
 
 /** The frame of a tab: its name, what belongs to it, and the menu for everything that is not everyday work. */
@@ -288,10 +261,6 @@ private fun AppMenu(nav: Navigator) {
         IconButton(onClick = { open = true }) { Icon(painterResource(R.drawable.ic_menu), contentDescription = "メニュー") }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             listOf(
-                "ルール" to Screen.Rules,
-                "転送先" to Screen.Destinations,
-                "同期" to Screen.SyncSettings,
-                "Xの取り込み" to Screen.XSettings,
                 "設定" to Screen.Settings,
             ).forEach { (label, screen) ->
                 DropdownMenuItem(text = { Text(label, style = MaterialTheme.typography.bodyMedium) }, onClick = {
@@ -309,7 +278,7 @@ fun openWebPage(
     path: String,
     notices: Notices,
 ) {
-    val server = context.container.syncSettings.load() ?: return
+    val server = context.container.serverSettings.load() ?: return
     try {
         context.startActivity(Intent(Intent.ACTION_VIEW, (server.serverUrl + path).toUri()))
     } catch (_: ActivityNotFoundException) {

@@ -37,6 +37,6 @@ object DatabaseFactory {
 
     private fun RoomDatabase.Builder<QuikDatabase>.configure(driver: SQLiteDriver = BundledSQLiteDriver()) =
         setDriver(driver)
-            .addMigrations(MIGRATION_1_2)
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
             .setQueryCoroutineContext(Dispatchers.IO)
 }

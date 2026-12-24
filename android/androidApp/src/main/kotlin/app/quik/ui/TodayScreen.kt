@@ -1,6 +1,5 @@
 package app.quik.ui
 
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -42,7 +41,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -52,13 +50,13 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.LifecycleResumeEffect
 import app.quik.R
 import app.quik.container
+import app.quik.shared.sync.ApiException
 import app.quik.shared.task.Task
 import app.quik.shared.task.TaskEdit
-import app.quik.shared.task.TaskFailure
 import app.quik.shared.task.TaskStatus
+import app.quik.shared.task.TodayState
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import java.time.Instant
@@ -74,30 +72,17 @@ fun TaskStatus.label(): String =
         TaskStatus.DROPPED -> "捨てた"
     }
 
-/** Whether a call to the server is worth pressing. With a network but no answer, the call itself says so. */
-@Composable
-fun rememberReachable(): Boolean {
-    val online by LocalContext.current.container.connectivity.online
-        .collectAsState()
-    return online
-}
-
-/** The active tasks: add one on top, check one off (docs/android.md, "今やる"). */
+/**
+ * The active tasks: add one on top, check one off (docs/android.md, "今やる"). The list is the copy on the device, so
+ * it works offline too: what is done here waits on the device and goes out when the app is back online.
+ */
 @Composable
 fun TodayScreen(nav: Navigator) {
     val context = LocalContext.current
     val container = context.container
     val notices = LocalNotices.current
-    val state by container.today.state.collectAsState()
-    val online by container.connectivity.online.collectAsState()
-    val canAct = online && !state.offline
-    val refresh: () -> Unit = { container.scope.launch { container.today.refresh() } }
-
-    // Read when the tab opens, when the user comes back to the app, and when the network returns.
-    LifecycleResumeEffect(online) {
-        refresh()
-        onPauseOrDispose {}
-    }
+    val state by container.today.state.collectAsState(initial = TodayState())
+    val configured = remember { container.serverSettings.load() != null }
 
     TabScreen(Screen.Tab.TODAY, nav, actions = {
         if (state.dormantCount > 0) {
@@ -106,26 +91,14 @@ fun TodayScreen(nav: Navigator) {
             }
         }
     }) {
-        val failure = state.failure
-        if (failure?.failure == TaskFailure.NOT_CONFIGURED) {
-            Text("ToDoはJottossのサーバーに置きます。同期を設定すると、ここで使えます。", style = MaterialTheme.typography.bodyMedium)
-            Button(onClick = { nav.go(Screen.SyncSettings) }) { Text("同期を設定する") }
+        if (!configured) {
+            Text("メモとToDoはJottossのサーバーに置きます。サーバーを設定すると使えます。", style = MaterialTheme.typography.bodyMedium)
+            Button(onClick = { nav.go(Screen.Settings) }) { Text("サーバーを設定する") }
             return@TabScreen
         }
         val rows = rememberLazyListState()
-        AddTask(enabled = canAct, onAdded = { rows.animateScrollToItem(0) })
-        if (failure != null) {
-            ServerNotice(
-                offline = failure.failure == TaskFailure.OFFLINE,
-                message = failure.message.orEmpty(),
-                detail =
-                    state.readAt?.takeIf { state.tasks != null && state.offline }?.let {
-                        "${formatTime(it)}に読んだ一覧です。つながるまで、入れる・直す・完了はできません。"
-                    },
-                loading = state.loading,
-                onRetry = refresh,
-            )
-        }
+        AddTask(onAdded = { rows.animateScrollToItem(0) })
+        UnsentNotice(state.offline, state.unsent.size, state.failure, state.readAt, onRetry = container::refresh)
         if (state.reviewPending) {
             Card(onClick = { openWebPage(context, "/review", notices) }) {
                 Text("今週の見直しがあります。", style = MaterialTheme.typography.bodyMedium)
@@ -135,23 +108,46 @@ fun TodayScreen(nav: Navigator) {
         val tasks = state.tasks
         // A keyed list holds its first row in place, which would hide a newer task above the top.
         SideEffect { if (!rows.canScrollBackward) rows.requestScrollToItem(0) }
-        when {
-            tasks == null -> if (state.loading) StatusText("読み込み中…")
-            tasks.isEmpty() -> StatusText("今やるものはありません。思いついたら1行で入れてください。")
-            else ->
-                LazyColumn(state = rows, modifier = Modifier.fillMaxWidth().weight(1f)) {
-                    items(tasks, key = { it.id }) { task ->
-                        TaskRow(
-                            task = task,
-                            busy = task.id in state.busy,
-                            canComplete = canAct,
-                            onOpen = { nav.go(Screen.TaskDetail(task)) },
-                            onComplete = { container.scope.launch { completeWithUndo(container, notices, task) } },
-                            modifier = Modifier.animateItem(),
-                        )
-                    }
+        if (tasks.isEmpty()) {
+            StatusText(if (state.readAt == null) "読み込み中…" else "今やるものはありません。思いついたら1行で入れてください。")
+        } else {
+            LazyColumn(state = rows, modifier = Modifier.fillMaxWidth().weight(1f)) {
+                items(tasks, key = { it.id }) { task ->
+                    TaskRow(
+                        task = task,
+                        unsent = task.id in state.unsent,
+                        onOpen = { nav.go(Screen.TaskDetail(task)) },
+                        onComplete = { container.scope.launch { completeWithUndo(container, notices, task) } },
+                        modifier = Modifier.animateItem(),
+                    )
                 }
+            }
         }
+    }
+}
+
+/**
+ * Says when changes made here have not reached the server, and why. Quiet while everything is sent: the user need not
+ * think about where the data is (docs/android.md, "通信できないとき").
+ */
+@Composable
+fun UnsentNotice(
+    offline: Boolean,
+    unsent: Int,
+    failure: String?,
+    readAt: Long?,
+    onRetry: () -> Unit,
+) {
+    if (unsent == 0 && failure == null) return
+    val lines =
+        buildList {
+            if (offline) add("通信できません。" + (readAt?.let { "${formatTime(it)}の内容を出しています。" } ?: ""))
+            if (unsent > 0) add("まだ送っていない変更が${unsent}件あります。つながったら送ります。")
+            if (!offline && failure != null) add(failure)
+        }
+    Card(onClick = null) {
+        lines.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
+        TextButton(onClick = onRetry) { Text("もう一度試す") }
     }
 }
 
@@ -160,34 +156,24 @@ private suspend fun completeWithUndo(
     notices: Notices,
     task: Task,
 ) {
-    if (!container.today.complete(task.id)) return
+    container.today.complete(task.id)
     notices.show("完了にしました", action = "元に戻す") {
         container.scope.launch { container.today.restore(task.id) }
     }
 }
 
 @Composable
-private fun AddTask(
-    enabled: Boolean,
-    onAdded: suspend () -> Unit,
-) {
+private fun AddTask(onAdded: suspend () -> Unit) {
     val container = LocalContext.current.container
     val scope = rememberCoroutineScope()
     var title by rememberSaveable { mutableStateOf("") }
-    var adding by remember { mutableStateOf(false) }
-    val ready = enabled && !adding && title.isNotBlank()
     val submit: () -> Unit = {
-        if (ready) {
-            adding = true
+        val sent = title.trim()
+        if (sent.isNotEmpty()) {
+            title = ""
             scope.launch {
-                // The call goes on when the tab is left; the text stays until the server has the task.
-                val sent = title
-                if (container.scope.async { container.today.add(sent.trim()) }.await()) {
-                    title = title.withoutSent(sent)
-                    adding = false
-                    onAdded()
-                }
-                adding = false
+                container.scope.async { container.today.add(sent) }.await()
+                onAdded()
             }
         }
     }
@@ -201,23 +187,21 @@ private fun AddTask(
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(onDone = { submit() }),
         )
-        Button(onClick = submit, enabled = ready) { Text("入れる") }
+        Button(onClick = submit, enabled = title.isNotBlank()) { Text("入れる") }
     }
 }
 
 @Composable
 private fun TaskRow(
     task: Task,
-    busy: Boolean,
-    canComplete: Boolean,
+    unsent: Boolean,
     onOpen: () -> Unit,
     onComplete: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val alpha by animateFloatAsState(if (busy) BUSY_ALPHA else 1f)
     Column(modifier = modifier) {
-        Row(modifier = Modifier.alpha(alpha), verticalAlignment = Alignment.CenterVertically) {
-            CheckButton(task.title, done = busy, enabled = canComplete && !busy, onClick = onComplete)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            CheckButton(task.title, done = false, enabled = true, onClick = onComplete)
             Column(
                 modifier =
                     Modifier
@@ -228,7 +212,7 @@ private fun TaskRow(
                 verticalArrangement = Arrangement.Center,
             ) {
                 Text(task.title, style = MaterialTheme.typography.bodyMedium)
-                val meta = task.meta()
+                val meta = listOfNotNull(task.meta().ifEmpty { null }, "未送信".takeIf { unsent }).joinToString("・")
                 if (meta.isNotEmpty()) {
                     Text(meta, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -301,7 +285,6 @@ fun TaskDetailScreen(
     val container = LocalContext.current.container
     val notices = LocalNotices.current
     val scope = rememberCoroutineScope()
-    val reachable = rememberReachable()
     var title by remember(task.id) { mutableStateOf(task.title) }
     var memo by remember(task.id) { mutableStateOf(task.memo.orEmpty()) }
     var hardDue by remember(task.id) { mutableStateOf(task.hardDue) }
@@ -311,27 +294,16 @@ fun TaskDetailScreen(
     var confirmingMemo by remember(task.id) { mutableStateOf(false) }
     val edit = TaskEdit(title.trim(), memo.trim().ifEmpty { null }, hardDue, softTarget)
     val changed = edit != TaskEdit(task.title, task.memo, task.hardDue, task.softTarget)
-    val canAct = reachable && !working
+    val canAct = !working
 
-    /** Runs one call; the screen closes when it worked, and keeps what was typed when it did not. */
+    /** Saves a change on the device and sends it; the screen closes at once. */
     fun act(
-        call: suspend () -> Boolean,
+        call: suspend () -> Unit,
         done: () -> Unit,
     ) {
-        working = true
-        error = null
-        scope.launch {
-            val worked = container.scope.async { call() }.await()
-            working = false
-            if (worked) {
-                nav.back()
-                done()
-            } else {
-                error =
-                    container.today.state.value.failure
-                        ?.message
-            }
-        }
+        container.scope.launch { call() }
+        nav.back()
+        done()
     }
 
     SubScreen("ToDo", nav::back) {
@@ -347,7 +319,6 @@ fun TaskDetailScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             error?.let { ErrorBanner(it) }
-            if (!reachable) StatusText("通信できないので、直す・完了はできません。")
             Row(horizontalArrangement = Arrangement.spacedBy(Tokens.spacingSm)) {
                 Button(
                     enabled = canAct && changed && edit.title.isNotEmpty(),
@@ -374,7 +345,7 @@ fun TaskDetailScreen(
                     }) { Text("完了にする") }
                 }
             }
-            TextButton(enabled = canAct, onClick = { confirmingMemo = true }) { Text("メモに戻す") }
+            TextButton(enabled = canAct, onClick = { confirmingMemo = true }) { Text(if (working) "メモに戻しています…" else "メモに戻す") }
         }
     }
 
@@ -391,10 +362,19 @@ fun TaskDetailScreen(
             confirmButton = {
                 TextButton(onClick = {
                     confirmingMemo = false
-                    act({ container.today.toMemo(task.id) != null }) {
-                        notices.show("メモに戻しました")
-                        // The memo was made on the server; the next sync brings it to this device.
-                        container.scope.launch { container.sync.run() }
+                    // It deletes the task on the server and cannot be undone, so it waits for the server's answer.
+                    working = true
+                    error = null
+                    scope.launch {
+                        try {
+                            container.scope.async { container.today.toMemo(task.id) }.await()
+                            nav.back()
+                            notices.show("メモに戻しました")
+                        } catch (e: ApiException) {
+                            error = "メモに戻せませんでした。${e.message}"
+                        } finally {
+                            working = false
+                        }
                     }
                 }) { Text("メモに戻す") }
             },
@@ -447,5 +427,3 @@ private fun DateField(
         ) { DatePicker(chosen) }
     }
 }
-
-private const val BUSY_ALPHA = 0.5f

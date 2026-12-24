@@ -19,7 +19,6 @@ ktlint-gradle = "14.2.0"
 junit = "4.13.2"
 robolectric = "4.18.1"
 coil = "3.6.3"
-play-services-auth = "22.0.0"
 androidx-test-core = "1.7.0"
 
 [libraries]
@@ -49,7 +48,6 @@ junit = { module = "junit:junit", version.ref = "junit" }
 robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
 androidx-test-core = { module = "androidx.test:core-ktx", version.ref = "androidx-test-core" }
 
-play-services-auth = { module = "com.google.android.gms:play-services-auth", version.ref = "play-services-auth" }
 coil-compose = { module = "io.coil-kt.coil3:coil-compose", version.ref = "coil" }
 
 [plugins]

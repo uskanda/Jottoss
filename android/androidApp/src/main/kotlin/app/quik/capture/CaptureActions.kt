@@ -7,8 +7,7 @@ import app.quik.container
 import app.quik.shared.capture.UnsupportedContentException
 import app.quik.shared.inbox.StoredFile
 import app.quik.shared.model.EntryPoint
-import app.quik.shared.task.SaveOutcome
-import app.quik.shared.task.TaskFailure
+import app.quik.shared.task.splitTaskText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -37,8 +36,8 @@ data class CopyResult(
     val skipped: Int,
 )
 
-/** Saves a finished capture and runs the rules on it, outliving the calling screen. */
-fun saveAndEvaluate(
+/** Saves a memo and sends it to the server, outliving the calling screen. Offline, it waits on the device. */
+fun saveMemo(
     context: Context,
     body: String,
     entryPoint: EntryPoint,
@@ -48,16 +47,14 @@ fun saveAndEvaluate(
     app.container.scope.launch {
         val copied = copyAttachments(app, uris)
         if (body.isBlank() && copied.files.isEmpty()) return@launch
-        val inbox = app.container.inbox
-        val id = inbox.capture(body.trim(), entryPoint, sourceApp = null, files = copied.files)
-        inbox.evaluate(id)
+        app.container.memos.capture(body.trim(), entryPoint, sourceApp = null, files = copied.files)
         withContext(Dispatchers.Main) { Toast.makeText(app, "保存しました", Toast.LENGTH_SHORT).show() }
     }
 }
 
 /**
- * Saves [text] as a task, or as a memo when that fails, and tells which. [onSaved] runs on the main thread once the
- * text is safe. It outlives the calling screen.
+ * Saves [text] as a task: the first line is the title, the rest its memo. With images, the memo comes first, because
+ * a task holds no files: the task then points to it, and the memo is archived. [onSaved] runs on the main thread.
  */
 fun saveAsTask(
     context: Context,
@@ -68,25 +65,17 @@ fun saveAsTask(
 ) {
     val app = context.applicationContext
     app.container.scope.launch {
-        val outcome = app.container.taskMaker.save(text, entryPoint, copyAttachments(app, uris).files)
+        val files = copyAttachments(app, uris).files
+        val (title, memo) = splitTaskText(text) ?: return@launch
+        if (files.isEmpty()) {
+            app.container.today.add(title, memo)
+        } else {
+            val id = app.container.memos.capture(text.trim(), entryPoint, sourceApp = null, files = files, sendNow = false)
+            app.container.memos.toTask(id)
+        }
         withContext(Dispatchers.Main) {
-            Toast.makeText(app, outcome.message(), if (outcome is SaveOutcome.AsTask) Toast.LENGTH_SHORT else Toast.LENGTH_LONG).show()
+            Toast.makeText(app, "ToDoに入れました", Toast.LENGTH_SHORT).show()
             onSaved()
         }
     }
 }
-
-private fun SaveOutcome.message(): String =
-    when (this) {
-        is SaveOutcome.AsTask -> "ToDoに入れました"
-        is SaveOutcome.AsMemo -> {
-            val reason =
-                when (cause.failure) {
-                    TaskFailure.OFFLINE -> "通信できないので"
-                    TaskFailure.NOT_CONFIGURED -> "同期を設定していないので"
-                    TaskFailure.AUTH -> "サーバーの認証で拒否されたので"
-                    TaskFailure.SERVER -> "サーバーが受け付けなかったので"
-                }
-            "${reason}メモに入れました。メモの一覧からToDoにできます"
-        }
-    }

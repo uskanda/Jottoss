@@ -53,3 +53,14 @@ it("「ToDoにする」で端末が決めた id のタスクを作り、メモ�
   await jt.record("w2", "x");
   expect((await jt.toTask("w2", { id: "not-a-ulid" })).status).toBe(400);
 });
+
+it("「ToDoにする」でアーカイブしたメモは、「メモに戻す」で一覧に戻る", async () => {
+  const jt = memoApp("2026-12-25T01:00:00Z");
+  await jt.record("w1", "電球を替える");
+  const made = await jt.toTask("w1", { archive: true });
+  expect(ids(await jt.inbox())).toEqual([]);
+  const back = await jt.call("POST", `/api/tasks/${made.body.task.id}/memo`, {});
+  expect(back.status).toBe(200);
+  expect(back.body.memo).toMatchObject({ id: "w1", archivedAt: null });
+  expect(ids(await jt.inbox())).toEqual(["w1"]);
+});

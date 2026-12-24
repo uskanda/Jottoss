@@ -211,7 +211,7 @@ export function createApp(deps: Deps) {
   });
 
   // 「メモに戻す」。「ToDoにする」の逆で、タスクを消してタイトルだけをメモに残す。画面は先に本人に確かめる。
-  // メモから作ったタスクで元のメモが残っていれば、そのメモに戻す（新しいメモは作らない）。
+  // メモから作ったタスクで元のメモが残っていれば、そのメモに戻す（新しいメモは作らない）。アーカイブしてあれば外す。
   app.post("/api/tasks/:id/memo", async (c) => {
     const task = await getTask(c.env.DB, c.req.param("id"));
     if (!task) return c.json({ error: "タスクがない" }, 404);
@@ -230,6 +230,11 @@ export function createApp(deps: Deps) {
     }
     const now = deps.now();
     let memo = original;
+    // 端末は「ToDoにする」でメモをアーカイブするので、戻すときはアーカイブを外して一覧に戻す。
+    if (memo?.archivedAt != null) {
+      const restored = await editWebMemo({ db: c.env.DB, files: c.env.FILES }, memo.id, { archived: false }, now.getTime());
+      if ("memo" in restored) memo = restored.memo;
+    }
     if (!memo) {
       const made = await createWebMemo({ db: c.env.DB, files: c.env.FILES }, { id: newId(now), body: task.title, sourceApp: null, tags: [] }, now.getTime());
       if ("error" in made) return c.json({ error: made.error }, made.status);

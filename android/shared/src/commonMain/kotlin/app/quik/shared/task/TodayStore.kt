@@ -1,168 +1,158 @@
 package app.quik.shared.task
 
+import app.quik.shared.data.FlushOutcome
+import app.quik.shared.data.Replicator
+import app.quik.shared.data.toTask
+import app.quik.shared.db.MetaKey
+import app.quik.shared.db.OutboxEntity
+import app.quik.shared.db.OutboxKind
+import app.quik.shared.db.QuikDatabase
+import app.quik.shared.db.TaskEntity
 import app.quik.shared.inbox.Clock
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
+import app.quik.shared.sync.ApiException
+import app.quik.shared.sync.ApiFailure
+import app.quik.shared.sync.JottossApi
+import app.quik.shared.sync.SyncJson
+import app.quik.shared.sync.TaskMemo
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlin.time.Instant
 
 data class TodayState(
-    /** Null until a list was read, from the server or from the device. */
-    val tasks: List<Task>? = null,
+    /** The active tasks, the ones changed here included. */
+    val tasks: List<Task> = emptyList(),
     val dormantCount: Int = 0,
     val reviewPending: Boolean = false,
-    /** When the list on the screen was read from the server. */
+    /** When the list last matched the server; null before it ever did. */
     val readAt: Long? = null,
-    val loading: Boolean = false,
-    /** Tasks a call is under way for; they cannot be pressed again. */
-    val busy: Set<String> = emptySet(),
-    /** Why the last call failed; null after one that worked. */
-    val failure: TaskException? = null,
-) {
-    val offline: Boolean get() = failure?.failure == TaskFailure.OFFLINE
-}
+    /** Tasks with changes the server has not taken yet. */
+    val unsent: Set<String> = emptySet(),
+    /** Why the last exchange with the server failed; null after one that worked. */
+    val failure: String? = null,
+    val offline: Boolean = false,
+)
 
-/** The list of 今やる and what the user does to it (docs/android.md, "今やる"). */
+/**
+ * The list of 今やる and what the user does to it (docs/android.md, "今やる"). Changes go to the copy on the device and
+ * to the outbox together, and are sent at once; while the server cannot be reached they wait there.
+ */
 class TodayStore(
-    private val api: TaskApi,
-    private val cache: TaskCache,
+    private val db: QuikDatabase,
+    private val replicator: Replicator,
+    private val api: () -> JottossApi?,
     private val clock: Clock,
     private val newId: () -> String,
+    /** Sends what waits in the outbox, without waiting for it. */
+    private val send: () -> Unit,
 ) {
-    private val mutable = MutableStateFlow(TodayState())
-    val state: StateFlow<TodayState> = mutable.asStateFlow()
-
-    /** Guards [changes] and what is written together with it, never a call to the server. */
-    private val lock = Mutex()
-
-    /** Counts the user's changes, so a list read before one does not bring the old state back. */
-    private var changes = 0
-
-    /** The last title that could not be sent, with its id: sending it again must not make a second task. */
-    private var unsent: Pair<String, String>? = null
-
-    /** Reads the list again. Shows the list on the device until the server answers, and keeps it when it does not. */
-    suspend fun refresh() {
-        mutable.update { it.copy(loading = true) }
-        if (state.value.tasks == null) {
-            cache.today()?.let { saved -> show(saved.list, saved.savedAt) }
+    val state: Flow<TodayState> =
+        combine(db.taskDao().observeActive(), db.metaDao().observeAll(), db.outboxDao().observeAll()) { tasks, meta, outbox ->
+            val values = meta.associate { it.name to it.value }
+            TodayState(
+                tasks = tasks.map { it.toTask() },
+                dormantCount = values[MetaKey.DORMANT_COUNT]?.toIntOrNull() ?: 0,
+                reviewPending = values[MetaKey.REVIEW_PENDING] == "true",
+                readAt = values[MetaKey.LAST_PULL]?.toLongOrNull(),
+                unsent = outbox.map { it.taskId() }.toSet(),
+                failure = values[MetaKey.LAST_ERROR]?.ifEmpty { null },
+                offline = values[MetaKey.OFFLINE] == "true",
+            )
         }
-        try {
-            while (true) {
-                val before = lock.withLock { changes }
-                val list = api.today()
-                val current =
-                    lock.withLock {
-                        (changes == before).also { if (it) keep(list) }
-                    }
-                if (current) break
-            }
-            mutable.update { it.copy(failure = null) }
-            // The band is an extra: the list stays usable when only this call fails.
-            val pending =
-                try {
-                    api.reviewPending()
-                } catch (_: TaskException) {
-                    false
-                }
-            mutable.update { it.copy(reviewPending = pending) }
-        } catch (e: TaskException) {
-            // Without a server there is no list to show, not even an old one.
-            mutable.update { if (e.failure == TaskFailure.NOT_CONFIGURED) TodayState(failure = e) else it.copy(failure = e) }
-        } finally {
-            mutable.update { it.copy(loading = false) }
+
+    /** Adds a task to the top of the list and sends it. Returns its id. */
+    suspend fun add(
+        title: String,
+        memo: String? = null,
+    ): String {
+        val id = newId()
+        val payload =
+            buildJsonObject {
+                put("title", title)
+                put("memo", memo)
+            }.toString()
+        replicator.enqueue(OutboxKind.CREATE_TASK, id, payload) {
+            db.taskDao().upsert(
+                TaskEntity(id, title, memo, ACTIVE, null, null, "", Instant.fromEpochMilliseconds(clock.nowMillis()).toString(), null),
+            )
         }
+        send()
+        return id
     }
 
-    /** Adds a task to the top. Returns false when it was not added; the caller keeps the text. */
-    suspend fun add(title: String): Boolean {
-        val id = unsent?.takeIf { it.first == title }?.second ?: newId()
-        unsent = title to id
-        return change(id) {
-            val task = api.add(id, title, memo = null)
-            unsent = null
-            ({ tasks -> tasks.with(task) })
-        }
-    }
+    suspend fun complete(id: String) = move(id, DONE)
 
-    suspend fun complete(id: String): Boolean =
-        change(id) {
-            api.move(id, TaskStatus.DONE)
-            ({ tasks -> tasks.filter { it.id != id } })
-        }
-
-    /** Puts a task back into 今やる: the undo of [complete], and the way back for a dormant one. */
-    suspend fun restore(id: String): Boolean =
-        change(id) {
-            val task = api.move(id, TaskStatus.ACTIVE)
-            ({ tasks -> tasks.with(task) })
-        }
+    /** Puts a task back into 今やる: the undo of [complete]. */
+    suspend fun restore(id: String) = move(id, ACTIVE)
 
     suspend fun edit(
         id: String,
         edit: TaskEdit,
-    ): Boolean =
-        change(id) {
-            val task = api.edit(id, edit)
-            ({ tasks -> tasks.map { if (it.id == id) task else it } })
-        }
-
-    /** Turns a task back into a memo: the task is gone from the server and from the list. */
-    suspend fun toMemo(id: String): TaskMemo? {
-        var moved: TaskMemo? = null
-        val worked =
-            change(id) {
-                moved = api.toMemo(id)
-                ({ tasks -> tasks.filter { it.id != id } })
+    ) {
+        val fields =
+            buildJsonObject {
+                put("title", edit.title)
+                put("memo", edit.memo)
+                put("hard_due", edit.hardDue)
+                put("soft_target", edit.softTarget)
             }
-        return moved.takeIf { worked }
+        patch(id, fields) { it.copy(title = edit.title, memo = edit.memo, hardDue = edit.hardDue, softTarget = edit.softTarget) }
     }
 
-    /** In the server's order, newest first, so an undo puts the task back where it was. */
-    private fun List<Task>.with(task: Task) =
-        (filter { it.id != task.id } + task).sortedWith(compareByDescending<Task> { it.createdAt }.thenByDescending { it.id })
-
-    fun dismissFailure() = mutable.update { it.copy(failure = null) }
-
-    /** Drops what belongs to a server the app no longer talks to. */
-    suspend fun forget() {
-        cache.clear()
-        lock.withLock { changes++ }
-        mutable.value = TodayState()
-    }
-
-    /** Makes one call for the user, then applies its result to the list that is on the screen by then. */
-    private suspend fun change(
+    private suspend fun move(
         id: String,
-        call: suspend () -> (List<Task>) -> List<Task>,
-    ): Boolean {
-        mutable.update { it.copy(busy = it.busy + id) }
-        return try {
-            val apply = call()
-            lock.withLock {
-                changes++
-                state.value.tasks?.let { keep(TaskList(apply(it), state.value.dormantCount)) }
-            }
-            mutable.update { it.copy(failure = null) }
-            true
-        } catch (e: TaskException) {
-            mutable.update { it.copy(failure = e) }
-            false
-        } finally {
-            mutable.update { it.copy(busy = it.busy - id) }
+        status: String,
+    ) = patch(id, buildJsonObject { put("status", status) }) { it.copy(status = status) }
+
+    private suspend fun patch(
+        id: String,
+        fields: JsonObject,
+        change: (TaskEntity) -> TaskEntity,
+    ) {
+        replicator.enqueue(OutboxKind.PATCH_TASK, id, fields.toString()) {
+            db.taskDao().get(id)?.let { db.taskDao().upsert(change(it)) }
         }
+        send()
     }
 
-    private suspend fun keep(list: TaskList) {
-        val now = clock.nowMillis()
-        show(list, now)
-        cache.save(SavedToday(list, now))
+    /**
+     * Deletes the task and keeps its title as a memo, or goes back to the memo it was made from. It cannot be undone,
+     * so it needs the server: the changes waiting go first. Every failure is an [ApiException].
+     */
+    suspend fun toMemo(id: String): TaskMemo {
+        val server = api() ?: throw ApiException(ApiFailure.NOT_CONFIGURED, "サーバーを設定していません。")
+        val flushed = replicator.flush()
+        if (flushed is FlushOutcome.Stopped) throw flushed.cause
+        if (db.outboxDao().countFor(id) > 0) {
+            throw ApiException(ApiFailure.REFUSED, "このToDoには送れなかった変更があります。設定の「送れなかった変更」を先に片付けてください。")
+        }
+        val moved = server.taskToMemo(id)
+        db.taskDao().delete(id)
+        replicator.applyServerMemo(moved.memo)
+        return moved
     }
 
-    private fun show(
-        list: TaskList,
-        readAt: Long,
-    ) = mutable.update { it.copy(tasks = list.tasks, dormantCount = list.dormantCount, readAt = readAt) }
+    /** Sends what waits and reads the list again. */
+    suspend fun refresh() = replicator.refresh()
+
+    private companion object {
+        /** The task a change is about: a memo turned into a task names the task in its payload. */
+        fun OutboxEntity.taskId(): String =
+            if (kind == OutboxKind.MEMO_TO_TASK) {
+                SyncJson
+                    .parseToJsonElement(payload)
+                    .jsonObject["taskId"]
+                    ?.jsonPrimitive
+                    ?.content ?: targetId
+            } else {
+                targetId
+            }
+
+        const val ACTIVE = "active"
+        const val DONE = "done"
+    }
 }

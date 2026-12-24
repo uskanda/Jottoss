@@ -1,6 +1,5 @@
 package app.quik.shared.sync
 
-import app.quik.shared.delivery.SecretCipher
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -29,6 +28,13 @@ data class SyncSettings(
             return input.trim().trimEnd('/')
         }
     }
+}
+
+/** Encrypts small secrets with a key that never leaves the device (Android Keystore on Android). */
+interface SecretCipher {
+    fun encrypt(plain: ByteArray): ByteArray
+
+    fun decrypt(data: ByteArray): ByteArray
 }
 
 /** A single small file in the app's own storage. */

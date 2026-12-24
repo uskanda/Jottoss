@@ -10,7 +10,6 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -19,18 +18,22 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
 
-/** A database written by version 1 of the app opens in this version with its memos intact. */
+/** A database written by an older version of the app opens in this one, and nothing written before is lost. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class MigrationTest {
     private val context: Context = ApplicationProvider.getApplicationContext()
 
-    /** Builds a version 1 file from the schema Room exported for it. */
-    private fun createVersion1(file: File) {
+    /** Builds a file of [version] from the schema Room exported for it, then runs [fill] on it. */
+    private fun create(
+        file: File,
+        version: Int,
+        fill: (SQLiteDatabase) -> Unit,
+    ) {
         val schema =
             Json
                 .parseToJsonElement(
-                    File("schemas/app.quik.shared.db.QuikDatabase/1.json").readText(),
+                    File("schemas/app.quik.shared.db.QuikDatabase/$version.json").readText(),
                 ).jsonObject["database"]!!
                 .jsonObject
         SQLiteDatabase.openOrCreateDatabase(file, null).use { sqlite ->
@@ -50,38 +53,84 @@ class MigrationTest {
                 }
             }
             schema["setupQueries"]!!.jsonArray.forEach { sqlite.execSQL(it.jsonPrimitive.content) }
-            sqlite.execSQL(
-                "INSERT INTO memo (id, body, createdAt, entryPoint, sourceApp, evaluated, archivedAt) VALUES ('m1', '前の版のメモ', 42, 'SHARE', NULL, 1, NULL)",
-            )
-            sqlite.execSQL(
-                "INSERT INTO attachment (id, memoId, path, mimeType, fileName, sizeBytes) VALUES ('a1', 'm1', '/files/a.png', 'image/png', 'a.png', 3)",
-            )
-            sqlite.execSQL(
-                "INSERT INTO delivery (id, memoId, destinationId, ruleId, status, attempts, lastError, sentAt) VALUES ('d1', 'm1', 'dest', NULL, 'FAILED', 5, 'HTTP 503', NULL)",
-            )
-            sqlite.version = 1
+            fill(sqlite)
+            sqlite.version = version
         }
     }
 
+    private fun open(file: File) = DatabaseFactory.atPath(context, file.absolutePath, AndroidSQLiteDriver())
+
     @Test
-    fun version1MemosSurviveAndStartUnsynced() =
+    fun version2MemosStayAndWaitToBeSentOnce() =
+        runBlocking {
+            val file = File(context.cacheDir, "v2.db").apply { delete() }
+            create(file, 2) { sqlite ->
+                sqlite.execSQL(
+                    "INSERT INTO memo (id, body, createdAt, entryPoint, sourceApp, evaluated, archivedAt, updatedAt, syncedDigest) " +
+                        "VALUES ('m1', '送ったメモ', 10, 'SHARE', 'com.example', 1, NULL, 20, 'digest')",
+                )
+                sqlite.execSQL(
+                    "INSERT INTO memo (id, body, createdAt, entryPoint, sourceApp, evaluated, archivedAt, updatedAt, syncedDigest) " +
+                        "VALUES ('m2', 'まだ送っていないメモ', 30, 'WIDGET', NULL, 0, 35, 0, NULL)",
+                )
+                sqlite.execSQL(
+                    "INSERT INTO attachment (id, memoId, path, mimeType, fileName, sizeBytes, remote) " +
+                        "VALUES ('a1', 'm2', '/files/a.png', 'image/png', 'a.png', 3, 0)",
+                )
+                sqlite.execSQL(
+                    "INSERT INTO delivery (id, memoId, destinationId, ruleId, status, attempts, lastError, sentAt) " +
+                        "VALUES ('d1', 'm1', 'dest', NULL, 'FAILED', 5, 'HTTP 503', NULL)",
+                )
+                sqlite.execSQL("INSERT INTO tombstone (memoId, deletedAt) VALUES ('gone', 40)")
+                sqlite.execSQL("INSERT INTO sync_meta (name, value) VALUES ('cursor', '99')")
+            }
+
+            val db = open(file)
+            try {
+                val first = db.memoDao().getMemo("m1")!!.memo
+                assertEquals("送ったメモ", first.body)
+                assertEquals(20L, first.updatedAt)
+                assertEquals("com.example", first.sourceApp)
+                val second = db.memoDao().getMemo("m2")!!
+                assertEquals(35L, second.memo.archivedAt)
+                // An update time of zero meant "never changed"; the creation time stands in for it.
+                assertEquals(30L, second.memo.updatedAt)
+                assertEquals("/files/a.png", second.attachments.single().path)
+
+                val outbox = db.outboxDao().all()
+                assertEquals(
+                    listOf(OutboxKind.LEGACY_PUSH to "m1", OutboxKind.LEGACY_PUSH to "m2", OutboxKind.DELETE_MEMO to "gone"),
+                    outbox.map { it.kind to it.targetId },
+                )
+                // The first pull reads every memo again, tags included.
+                assertNull(db.metaDao().get(MetaKey.CURSOR))
+            } finally {
+                db.close()
+            }
+        }
+
+    @Test
+    fun version1MemosComeThroughBothSteps() =
         runBlocking {
             val file = File(context.cacheDir, "v1.db").apply { delete() }
-            createVersion1(file)
+            create(file, 1) { sqlite ->
+                sqlite.execSQL(
+                    "INSERT INTO memo (id, body, createdAt, entryPoint, sourceApp, evaluated, archivedAt) " +
+                        "VALUES ('m1', '前の版のメモ', 42, 'SHARE', NULL, 1, NULL)",
+                )
+                sqlite.execSQL(
+                    "INSERT INTO attachment (id, memoId, path, mimeType, fileName, sizeBytes) " +
+                        "VALUES ('a1', 'm1', '/files/a.png', 'image/png', 'a.png', 3)",
+                )
+            }
 
-            val db = DatabaseFactory.atPath(context, file.absolutePath, AndroidSQLiteDriver())
+            val db = open(file)
             try {
                 val memo = db.memoDao().getMemo("m1")!!
                 assertEquals("前の版のメモ", memo.memo.body)
-                assertEquals(0L, memo.memo.updatedAt)
-                assertNull(memo.memo.syncedDigest)
-                assertFalse(memo.attachments.single().remote)
-                assertEquals("FAILED", memo.deliveries.single().status)
-
-                db.syncDao().putTombstone(TombstoneEntity("gone", 1))
-                db.syncDao().putMeta(SyncMetaEntity("cursor", "3"))
-                assertEquals("3", db.syncDao().meta("cursor"))
-                assertTrue(db.syncDao().tombstones().isNotEmpty())
+                assertEquals(42L, memo.memo.updatedAt)
+                assertEquals(1, memo.attachments.size)
+                assertTrue(db.outboxDao().all().any { it.kind == OutboxKind.LEGACY_PUSH && it.targetId == "m1" })
             } finally {
                 db.close()
             }
