@@ -1,5 +1,5 @@
 import { createMcpHandler } from "@modelcontextprotocol/server";
-import { Hono, type Context } from "hono";
+import { Hono, type Context, type Next } from "hono";
 import { accessAuth, type AccessKeys } from "./auth";
 import { isTaskStatus, type Operator, type TaskFields } from "./domain/task";
 import { isReviewAction } from "./domain/review";
@@ -13,6 +13,7 @@ import { subscribe, unsubscribe, type Subscription } from "./notify";
 import { libraryRoutes } from "./library-routes";
 import { listBookmarks, listMedia } from "./library";
 import { memoRoutes } from "./memo-routes";
+import { forwarderFromEnv, runForwarding, type Forwarder } from "./forwarding";
 import { createWebMemo, editWebMemo, getMemo, listMemos } from "./memos";
 import { newId } from "./domain/id";
 import { fxTwitter, type PostSource } from "./xpost";
@@ -42,6 +43,8 @@ export type Deps = {
   calendar: (env: Env) => Calendar | null;
   /** X のポストを読む手段。テストで差し替える。省くと FxTwitter に問い合わせる。 */
   xSource?: PostSource;
+  /** メモの転送。null なら転送しない。省くと環境変数 FORWARDING を読む。 */
+  forwarder?: (env: Env) => Forwarder | null;
 };
 
 export function createApp(deps: Deps) {
@@ -54,6 +57,20 @@ export function createApp(deps: Deps) {
   });
   app.use("/api/*", accessAuth(deps.accessKeys));
   app.use("/mcp", accessAuth(deps.accessKeys));
+
+  // メモを書き換える要求の後、応答を返してから転送する。届かなかった分は Cron が拾う。
+  const forwarderFor = deps.forwarder ?? ((env: Env) => forwarderFromEnv(env));
+  const forwardAfter = async (c: Context<{ Bindings: Env }>, next: Next) => {
+    await next();
+    if (c.req.method === "GET" || c.res.status >= 400) return;
+    const forwarder = forwarderFor(c.env);
+    if (forwarder) c.executionCtx.waitUntil(runForwarding({ db: c.env.DB, files: c.env.FILES }, forwarder, deps.now().getTime()));
+  };
+  // "/api/memos/*" は "/api/memos" にも合う。
+  app.use("/api/memos/*", forwardAfter);
+  app.use("/api/sync", forwardAfter);
+  app.use("/api/attachments/*", forwardAfter);
+  app.use("/api/tasks/:id/memo", forwardAfter);
 
   /** タスクを書き換えた後、応答を返してからカレンダーに反映する。 */
   const syncLater = (c: Context<{ Bindings: Env }>, taskId: string) => {

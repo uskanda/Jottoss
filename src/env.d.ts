@@ -16,6 +16,8 @@ declare namespace Cloudflare {
     GOOGLE_CALENDAR_ID?: string;
     VAPID_KEY?: string;
     PUSH_SUBJECT?: string;
+    /** メモの転送の設定（JSON）。秘密の値として置く。docs/forwarding.md。 */
+    FORWARDING?: string;
   }
 }
 

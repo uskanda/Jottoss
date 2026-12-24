@@ -268,7 +268,7 @@ function MemoForm({
               </li>
             ))}
           </ul>
-          <p className="text-sm text-muted-foreground">転送はスマホのアプリが行います。</p>
+          <p className="text-sm text-muted-foreground">転送はサーバーが規則に従って行います。</p>
         </section>
       )}
 

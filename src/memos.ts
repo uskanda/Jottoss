@@ -214,8 +214,8 @@ export async function applyDeviceChange({ db, files }: Stores, change: MemoDto):
     }
   }
 
-  // 送信の状態は端末だけが書くので、常に届いた内容にする。
-  statements.push(db.prepare("DELETE FROM memo_delivery WHERE memo_id = ?").bind(change.id));
+  // 端末の送信の写しは、常に届いた内容にする。サーバーの転送（origin = 'SERVER'）の行は端末が知らないので残す。
+  statements.push(db.prepare("DELETE FROM memo_delivery WHERE memo_id = ? AND origin = 'DEVICE'").bind(change.id));
   for (const d of change.deliveries) {
     statements.push(
       db
