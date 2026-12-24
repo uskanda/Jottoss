@@ -55,6 +55,8 @@ Jottossは、続けることを最優先にした個人用のToDoアプリであ
 | Android のアプリ（記録・メモ・今やる・探すの4つのタブ） | 実装した。実機にはまだ入れていない |
 | PWA のメモ（画面の表記。コードでは Inbox。メモを書く・添付・見る・直す・消す・ToDoにする、アーカイブ） | 実装した |
 | タスクをメモに戻す（確かめてから、タスクを消してタイトルだけをメモに残す。メモから作ったタスクは元のメモに戻す。PWA と Android） | 実装した |
+| Android をサーバー主体にする（メモと ToDo をサーバーへ直接書き、端末は写しと送信待ちを持つ。[計画](plans/android-server-primary/decisions.md)） | 実装した。本番と実機にはまだ出していない |
+| メモの転送（Webhook・Todoist・Notion。端末からサーバーのアクションに移した。[決まり](docs/forwarding.md)） | 実装した。本番にはまだ出していない（`migrations/0010` が要る） |
 | メモのタグ（タスクと同じタグ。足すだけ・外すだけの API と、タグでの絞り込み。API・MCP・CLI・PWA。[計画](plans/phase3-memos/memo-tags.md)） | 実装した。本番にはまだ出していない（`migrations/0007` が要る） |
 
 メモの URL から作るメディア（画像と動画）とブックマーク（Web ページ）を持つ。
@@ -238,9 +240,9 @@ Workers AI は、Worker と同じアカウントで使える。API キーや Sec
 3. スマホ用の Service Token を Zero Trust で発行し、Jottoss の Access のアプリの Service Auth のポリシーに足す。
    CLI と別のトークンにしておくと、スマホを無くしたときにそれだけを失効できる。
 4. [android/README.md](android/README.md) の手順で、Jottoss のアプリを今の Quik のアプリに上書きで入れる。メモと設定はそのまま残る。
-5. アプリのメニュー > 同期で、サーバーの URL を `https://jottoss.uskan.dev` に、Service Token をスマホ用のものに替える。
+5. アプリのメニュー > 設定で、サーバーの URL を `https://jottoss.uskan.dev` に、Service Token をスマホ用のものに替える。
    古い Quik のアプリのままつなぐと、保持期間を過ぎたアーカイブのメモがサーバーからも消える。先にアプリを入れ替える。
-6. 「今すぐ同期」の後、`jt memo` か Claude の `list_memos` で、スマホのメモが見えることを確かめる。
+6. 「今すぐ読み込む」の後、`jt memo` か Claude の `list_memos` で、スマホのメモが見えることを確かめる。
 
 ### Googleカレンダー同期を設定する
 
