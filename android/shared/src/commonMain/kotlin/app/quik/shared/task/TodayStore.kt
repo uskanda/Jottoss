@@ -32,6 +32,10 @@ data class TodayState(
     val readAt: Long? = null,
     /** Tasks with changes the server has not taken yet. */
     val unsent: Set<String> = emptySet(),
+    /** Changes of any kind that wait to be sent. */
+    val waiting: Int = 0,
+    /** Changes of any kind that the server refused, for the user to settle in 設定. */
+    val refused: Int = 0,
     /** Why the last exchange with the server failed; null after one that worked. */
     val failure: String? = null,
     val offline: Boolean = false,
@@ -59,6 +63,8 @@ class TodayStore(
                 reviewPending = values[MetaKey.REVIEW_PENDING] == "true",
                 readAt = values[MetaKey.LAST_PULL]?.toLongOrNull(),
                 unsent = outbox.map { it.taskId() }.toSet(),
+                waiting = outbox.count { !it.failed },
+                refused = outbox.count { it.failed },
                 failure = values[MetaKey.LAST_ERROR]?.ifEmpty { null },
                 offline = values[MetaKey.OFFLINE] == "true",
             )

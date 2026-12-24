@@ -247,7 +247,7 @@ private fun PendingSection() {
         Card(onClick = null) {
             Text("${entry.label()}（${formatTime(entry.createdAt)}）", style = MaterialTheme.typography.bodyMedium)
             Text(
-                "サーバーが受け付けませんでした: ${entry.lastError.orEmpty()}",
+                entry.lastError ?: "サーバーが受け付けませんでした。",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.error,
             )

@@ -99,7 +99,14 @@ fun InboxScreen(nav: Navigator) {
     TabScreen(Screen.Tab.INBOX, nav, actions = {
         TextButton(onClick = { nav.go(Screen.Archive) }) { Text("アーカイブ", color = MaterialTheme.colorScheme.onSurfaceVariant) }
     }) {
-        UnsentNotice(status.offline, status.pending.size, status.lastError, status.lastPullAt, onRetry = container::refresh)
+        UnsentNotice(
+            status.offline,
+            status.pending.size - status.failed.size,
+            status.failed.size,
+            status.lastError,
+            status.lastPullAt,
+            onRetry = container::refresh,
+        )
         Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Tokens.spacingSm)) {
             if (memos.isEmpty()) Text("メモはありません。", color = MaterialTheme.colorScheme.onSurfaceVariant)
             memos.forEach { item ->
