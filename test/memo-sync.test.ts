@@ -137,3 +137,52 @@ it("削除の印は90日残り、その後に毎日の処理で消える", async
   await runCron(new Date(q.nowMs()).toISOString());
   expect(changeIds(await q.sync(0))).toEqual(["keep"]);
 });
+
+// サーバーの外のプログラム（X の取り込みなど）が、端末から来たメモに添付を足す場合。
+const image = (id: string) => ({ id, mimeType: "image/png", fileName: "a.png", sizeBytes: 3 });
+
+it("外のプログラムが既存のメモに足した添付は、更新日時が進んで端末に届く", async () => {
+  const q = quik("2026-12-17T01:00:00Z");
+  const first = await q.sync(0, [deviceMemo("m1")]);
+
+  expect(await q.upload("m1-x-1", "m1", "png")).toBe(200);
+  const next = await q.sync(first.body.cursor);
+  expect(changeIds(next)).toEqual(["m1"]);
+  const memo = next.body.changes[0];
+  expect(memo.updatedAt).toBeGreaterThan(1000);
+  expect(memo.attachments).toEqual([{ ...image("m1-x-1"), stored: true }]);
+});
+
+it("端末がまだ知らない添付は、端末がそのメモを送り直しても消えない", async () => {
+  const q = quik("2026-12-17T01:00:00Z");
+  await q.sync(0, [deviceMemo("m1")]);
+  await q.upload("m1-x-1", "m1", "png");
+
+  // 添付を受け取る前に、端末がアーカイブや送信の状態の変化で送り直す。
+  await q.sync(0, [deviceMemo("m1")]);
+  await q.sync(0, [deviceMemo("m1", { updatedAt: 9000, archivedAt: 9000 })]);
+  expect((await q.archive()).body.memos[0].attachments).toEqual([{ ...image("m1-x-1"), stored: true }]);
+  expect((await q.download("m1-x-1")).text).toBe("png");
+});
+
+it("端末が受け取った添付を外して送れば、サーバーからも消える", async () => {
+  const q = quik("2026-12-17T01:00:00Z");
+  await q.sync(0, [deviceMemo("m1")]);
+  await q.upload("m1-x-1", "m1", "png");
+  const got = (await q.sync(0)).body.changes[0];
+
+  await q.sync(0, [deviceMemo("m1", { updatedAt: got.updatedAt, attachments: [image("m1-x-1")] })]);
+  await q.sync(0, [deviceMemo("m1", { updatedAt: got.updatedAt + 1000 })]);
+  expect((await q.inbox()).body.memos[0].attachments).toEqual([]);
+  expect((await q.download("m1-x-1")).status).toBe(404);
+});
+
+it("端末が自分の添付を先に送ってからメモを送っても、端末の本文の編集は残る", async () => {
+  const q = quik("2026-12-17T01:00:00Z");
+  await q.sync(0, [deviceMemo("m1")]);
+
+  await q.upload("a1", "m1", "png");
+  const reply = await q.sync(0, [deviceMemo("m1", { body: "端末で直した", updatedAt: 5000, attachments: [image("a1")] })]);
+  expect(reply.body.changes[0]).toMatchObject({ body: "端末で直した", updatedAt: 5000 });
+  expect(reply.body.changes[0].attachments).toEqual([{ ...image("a1"), stored: true }]);
+});
