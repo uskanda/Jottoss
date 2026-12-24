@@ -13,7 +13,7 @@ import { subscribe, unsubscribe, type Subscription } from "./notify";
 import { libraryRoutes } from "./library-routes";
 import { listBookmarks, listMedia } from "./library";
 import { memoRoutes } from "./memo-routes";
-import { createWebMemo, getMemo, listMemos } from "./memos";
+import { createWebMemo, editWebMemo, getMemo, listMemos } from "./memos";
 import { newId } from "./domain/id";
 import { fxTwitter, type PostSource } from "./xpost";
 import { vapidPublicKey } from "./webpush";
@@ -178,21 +178,33 @@ export function createApp(deps: Deps) {
   // メディア（画像と動画）とブックマーク（Web ページ）。取り込みのプログラムが作り、Web が一覧で見せる。
   app.route("/api", libraryRoutes({ now: () => deps.now().getTime() }));
 
-  // 「ToDoにする」。メモから元のメモの id を持つタスクを作る。メモはそのまま残す。
+  // 「ToDoにする」。メモから元のメモの id を持つタスクを作る。メモは残す。
   // 同じメモから2回呼んでも、最初に作ったタスクを返す。
+  // 端末は id（ULID）を決めて送れる。archive が true ならメモをアーカイブする（作り直しでも同じ）。
   app.post("/api/memos/:id/task", async (c) => {
     const memo = await getMemo(c.env.DB, c.req.param("id"));
     if (!memo || memo.deletedAt != null) return c.json({ error: "メモがない" }, 404);
-    const made = await findTaskFromMemo(c.env.DB, memo.id);
-    if (made) return c.json({ task: made, created: false });
     const body = await readJson(c.req.raw);
     if (body.title !== undefined && typeof body.title !== "string") return c.json({ error: "title は文字列で指定する" }, 400);
+    if (body.id !== undefined && (typeof body.id !== "string" || !ULID.test(body.id))) return c.json({ error: "id は ULID で指定する" }, 400);
+    if (body.archive !== undefined && typeof body.archive !== "boolean") return c.json({ error: "archive は true か false にする" }, 400);
+    const archive = async () => {
+      if (body.archive === true && memo.archivedAt == null) {
+        await editWebMemo({ db: c.env.DB, files: c.env.FILES }, memo.id, { archived: true }, deps.now().getTime());
+      }
+    };
+    const made = await findTaskFromMemo(c.env.DB, memo.id);
+    if (made) {
+      await archive();
+      return c.json({ task: made, created: false });
+    }
     const text = memo.body.trim();
     const title = (typeof body.title === "string" ? body.title.trim() : "") || firstLine(text);
     if (!title) return c.json({ error: "本文の無いメモは、title を指定する" }, 400);
     const fields: TaskFields = { title, memo: text === title || text === "" ? null : text, hard_due: null, soft_target: null, project_id: null };
     const now = deps.now();
-    const task = await createTask(c.env.DB, fields, [], now, undefined, memo.id, operator(c));
+    const task = await createTask(c.env.DB, fields, [], now, typeof body.id === "string" ? body.id : undefined, memo.id, operator(c));
+    await archive();
     const suggester = deps.suggester(c.env);
     if (suggester) c.executionCtx.waitUntil(suggestForNewTask(c.env.DB, suggester, task, now));
     return c.json({ task, created: true }, 201);

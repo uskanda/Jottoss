@@ -4,7 +4,14 @@
 // 利用者は1人で、端末の同期は1件ずつ送るので、読みと書きの間に別の書き込みが割り込むことは考えない。
 
 import { addTagStatements, removeTagStatements, retagStatements, sweepStatement } from "./tags";
-import { MAX_ATTACHMENT_BYTES, type AttachmentDto, type DeliveryStatus, type MemoDto, type MemoView } from "./memo-contract";
+import {
+  MAX_ATTACHMENT_BYTES,
+  type AttachmentDto,
+  type DeliveryStatus,
+  type EntryPoint,
+  type MemoDto,
+  type MemoView,
+} from "./memo-contract";
 
 /** 削除の印を残す期間。端末がこれより長く同期しないと、削除が端末に届かない。 */
 export const TOMBSTONE_DAYS = 90;
@@ -267,24 +274,29 @@ export type WebResult = { memo: MemoDto } | WebError;
 const NOT_FOUND: WebError = { error: "メモがない", status: 404 };
 const LOCKED: WebError = { error: "送信を始めたメモは変えられない", status: 409 };
 
-/** Web か Claude で記録する。添付は先に届いている。 */
+/**
+ * Web、Claude、端末で記録する。添付は先に届いている。
+ * 端末は通信できない間に記録したものを後から送るので、記録した時刻（createdAt）と入口（entryPoint）を持ってくる。
+ * 先の時刻は今に丸める。
+ */
 export async function createWebMemo(
   { db }: Stores,
-  input: { id: string; body: string; sourceApp: string | null; tags: string[] },
+  input: { id: string; body: string; sourceApp: string | null; tags: string[]; entryPoint?: EntryPoint; createdAt?: number },
   now: number,
 ): Promise<WebResult> {
   const sent = await getMemo(db, input.id);
   if (sent) return sent.deletedAt == null ? { memo: sent } : NOT_FOUND; // 送り直しでも同じ1件を返す。
   const attached = await db.prepare("SELECT COUNT(*) AS n FROM memo_attachment WHERE memo_id = ?").bind(input.id).first<number>("n");
   if (input.body.trim() === "" && (attached ?? 0) === 0) return { error: "本文か添付が要る", status: 400 };
+  const createdAt = Math.min(input.createdAt ?? now, now);
   await db.batch([
     bumpRev(db),
     db
       .prepare(
         `INSERT INTO memo (id, body, created_at, updated_at, entry_point, source_app, evaluated, archived_at, rev)
-         VALUES (?, ?, ?, ?, 'WEB', ?, 0, NULL, ${REV})`,
+         VALUES (?, ?, ?, ?, ?, ?, 0, NULL, ${REV})`,
       )
-      .bind(input.id, input.body, now, now, input.sourceApp),
+      .bind(input.id, input.body, createdAt, now, input.entryPoint ?? "WEB", input.sourceApp),
     ...(input.tags.length > 0 ? addTagStatements(db, "memo", input.id, input.tags, new Date(now)) : []),
   ]);
   return { memo: (await getMemo(db, input.id))! };
@@ -296,8 +308,8 @@ async function editable(db: D1Database, id: string): Promise<MemoDto | WebError>
   return isLocked(memo) ? LOCKED : memo;
 }
 
-/** 本文とタグの変更。`tags` は付け直し。どちらか一方でよい。 */
-export type MemoEdit = { body?: string; tags?: string[] };
+/** 本文、タグ、アーカイブの変更。`tags` は付け直し。どれか1つでよい。 */
+export type MemoEdit = { body?: string; tags?: string[]; archived?: boolean };
 
 /** 送信を始めたメモは本文を直せないが、タグは付け外しできる。タグは転送先に送るものではないからである。 */
 export async function editWebMemo({ db }: Stores, id: string, change: MemoEdit, now: number): Promise<WebResult> {
@@ -310,6 +322,9 @@ export async function editWebMemo({ db }: Stores, id: string, change: MemoEdit, 
     statements.push(db.prepare("UPDATE memo SET body = ?, updated_at = ? WHERE id = ?").bind(change.body, now, id));
   }
   if (change.tags) statements.push(...retagStatements(db, "memo", id, change.tags, new Date(now)));
+  // アーカイブは本人の整理なので、送信を始めたメモでもできる。端末が後から送ってきても、今の時刻で記録する。
+  if (change.archived === true) statements.push(db.prepare("UPDATE memo SET archived_at = COALESCE(archived_at, ?) WHERE id = ?").bind(now, id));
+  if (change.archived === false) statements.push(db.prepare("UPDATE memo SET archived_at = NULL WHERE id = ?").bind(id));
   // タグだけの変更でも端末に届くよう、変更の番号は進める。updatedAt は本文の競合の判定に使うので変えない。
   statements.push(db.prepare(`UPDATE memo SET rev = ${REV} WHERE id = ?`).bind(id));
   await db.batch(statements);

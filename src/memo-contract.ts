@@ -72,10 +72,22 @@ export type MemoResponse = { memo: MemoDto };
  * `POST /api/memos`。添付は先に `PUT /api/attachments/:id?memoId=<id>` で送る。
  * `sourceApp` は入れたもの（Claude が入れたときは "Claude"）。端末の共有元と同じ欄に入る。
  */
-export type CreateMemoRequest = { id: string; body: string; sourceApp?: string; tags?: string[] };
+export type CreateMemoRequest = {
+  id: string;
+  body: string;
+  sourceApp?: string;
+  tags?: string[];
+  /** 記録した入口。省くと WEB。 */
+  entryPoint?: EntryPoint;
+  /** 記録した時刻。端末が通信できない間に記録したものを後から送るときに付ける。先の時刻は今に丸める。 */
+  createdAt?: number;
+};
 
-/** `PATCH /api/memos/:id`。どちらか一方でよい。`tags` は付け直し。送信を始めたメモは `tags` だけ直せる。 */
-export type EditMemoRequest = { body?: string; tags?: string[] };
+/**
+ * `PATCH /api/memos/:id`。どれか1つでよい。`tags` は付け直し。`archived` はアーカイブと、その取り消し。
+ * 送信を始めたメモは `tags` と `archived` だけ直せる。
+ */
+export type EditMemoRequest = { body?: string; tags?: string[]; archived?: boolean };
 
 /** `POST /api/memos/:id/tags`。足すだけ・外すだけ。どちらか一方でよい。応答は `MemoResponse`。 */
 export type TagMemoRequest = { add?: string[]; remove?: string[] };
