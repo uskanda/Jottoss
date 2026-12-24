@@ -38,12 +38,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import app.quik.R
 import app.quik.container
-import app.quik.shared.model.DeliveryStatus
-import app.quik.shared.model.MemoState
-import app.quik.shared.model.memoStateOf
+import app.quik.shared.sync.ApiFailure
 import app.quik.shared.sync.MemoDto
 import app.quik.shared.task.SearchHit
-import app.quik.shared.task.TaskFailure
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -65,7 +62,7 @@ private enum class HitKind(
         }
 }
 
-/** One word over memos and tasks in every state, on the server (docs/android.md, "探す"). */
+/** One word over memos and tasks in every state, on the server; offline, on the copy on the device (docs/android.md, "探す"). */
 @Composable
 fun SearchScreen(nav: Navigator) {
     val container = LocalContext.current.container
@@ -99,16 +96,16 @@ fun SearchScreen(nav: Navigator) {
         }
         val failure = state.failure
         val hits = state.hits
-        if (failure?.failure == TaskFailure.NOT_CONFIGURED) {
-            Text("探す先はJottossのサーバーです。同期を設定すると、ここで探せます。", style = MaterialTheme.typography.bodyMedium)
-            Button(onClick = { nav.go(Screen.SyncSettings) }) { Text("同期を設定する") }
+        if (failure?.failure == ApiFailure.NOT_CONFIGURED) {
+            Text("探す先はJottossのサーバーです。サーバーを設定すると、ここで探せます。", style = MaterialTheme.typography.bodyMedium)
+            Button(onClick = { nav.go(Screen.Settings) }) { Text("サーバーを設定する") }
             return@TabScreen
         }
         if (failure != null) {
             ServerNotice(
-                offline = failure.failure == TaskFailure.OFFLINE,
+                offline = failure.failure == ApiFailure.OFFLINE,
                 message = failure.message.orEmpty(),
-                detail = state.readAt?.let { "${formatTime(it)}に「${state.query}」で探した結果です。" },
+                detail = "この端末にあるメモと、今やるのToDoから探しました。".takeIf { state.fromDevice },
                 loading = state.loading,
                 onRetry = { retries++ },
             )
@@ -118,7 +115,7 @@ fun SearchScreen(nav: Navigator) {
             shown == null ->
                 when {
                     state.loading -> StatusText("探しています…")
-                    failure == null -> StatusText("寝かせや完了、端末から外した古いメモも含めて探します。")
+                    failure == null -> StatusText("寝かせや完了、アーカイブしたメモも含めて探します。")
                 }
             shown.isEmpty() -> StatusText("「${state.query}」を含む${if (kind == HitKind.ALL) "もの" else kind.label}はありません。")
             else -> {
@@ -132,7 +129,7 @@ fun SearchScreen(nav: Navigator) {
                                 is SearchHit.OfTask -> nav.go(Screen.TaskDetail(hit.task))
                                 is SearchHit.OfMemo ->
                                     scope.launch {
-                                        // A memo that is still on the device opens as in the Inbox; one that was released is shown as found.
+                                        // A memo in the copy on the device opens as in the memo list; one not there yet is shown as found.
                                         val here = container.db.memoDao().getMemo(hit.memo.id) != null
                                         nav.go(if (here) Screen.MemoDetail(hit.memo.id) else Screen.FoundMemo(hit.memo))
                                     }
@@ -155,10 +152,7 @@ private fun MemoDto.title() =
     body.lineSequence().firstOrNull { it.isNotBlank() }?.trim()
         ?: if (attachments.isNotEmpty()) "添付 ${attachments.size}件" else "（空のメモ）"
 
-private fun MemoDto.stateLabel(): String {
-    val state = memoStateOf(deliveries.mapNotNull { d -> DeliveryStatus.entries.find { it.name == d.status } }.toSet())
-    return if (archivedAt != null && state == MemoState.UNPROCESSED) "アーカイブ" else state.label()
-}
+private fun MemoDto.stateLabel(): String = if (archivedAt != null) "アーカイブ" else "メモ一覧"
 
 @Composable
 private fun HitCard(
@@ -199,6 +193,6 @@ fun FoundMemoScreen(
         }
         SelectionContainer { Text(memo.body.ifBlank { "（本文はありません）" }, style = MaterialTheme.typography.bodyLarge) }
         if (memo.attachments.isNotEmpty()) Text("添付 ${memo.attachments.size}件はサーバーにあります。", style = MaterialTheme.typography.bodyMedium)
-        StatusText("この端末にはないメモです。サーバーにある内容を出しています。")
+        StatusText("この端末の写しにまだ無いメモです。サーバーにある内容を出しています。")
     }
 }

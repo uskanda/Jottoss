@@ -34,8 +34,10 @@ binding = "AI"
 
 # 1つ目: 毎日 03:00 (Asia/Tokyo) に寝かせ処理とカレンダーの突き合わせを動かす。src/daily.ts の DAILY_CRON と同じにする。
 # 2つ目: 週次レビューの通知。日曜 20:00 (Asia/Tokyo) = 日曜 11:00 UTC。曜日や時刻はここを書き換えて変える。
+# 3つ目: メモの転送の送り直し（src/forwarding.ts）。src/index.ts の FORWARD_CRON と同じにする。
+# 秘密の値 FORWARDING が無ければ何もしない。
 [triggers]
-crons = ["0 18 * * *", "0 11 * * SUN"]
+crons = ["0 18 * * *", "0 11 * * SUN", "*/10 * * * *"]
 
 [vars]
 DORMANT_DAYS = "7"

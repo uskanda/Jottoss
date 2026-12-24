@@ -40,7 +40,7 @@ class QuickInputActivity : ComponentActivity() {
             QuikTheme {
                 QuickInput(
                     onSave = { text ->
-                        saveAndEvaluate(this, text, entry, emptyList())
+                        saveMemo(this, text, entry, emptyList())
                         finish()
                     },
                     onCancel = { finish() },

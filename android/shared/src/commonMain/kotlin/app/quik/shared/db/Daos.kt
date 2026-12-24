@@ -1,7 +1,6 @@
 package app.quik.shared.db
 
 import androidx.room.Dao
-import androidx.room.Delete
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
@@ -11,10 +10,10 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface MemoDao {
-    @Insert
-    suspend fun insertMemo(memo: MemoEntity)
+    @Upsert
+    suspend fun upsertMemo(memo: MemoEntity)
 
-    @Insert
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAttachments(attachments: List<AttachmentEntity>)
 
     @Transaction
@@ -22,7 +21,7 @@ interface MemoDao {
         memo: MemoEntity,
         attachments: List<AttachmentEntity>,
     ) {
-        insertMemo(memo)
+        upsertMemo(memo)
         if (attachments.isNotEmpty()) insertAttachments(attachments)
     }
 
@@ -43,157 +42,137 @@ interface MemoDao {
     fun observeMemo(id: String): Flow<MemoWithDetails?>
 
     @Transaction
-    @Query("SELECT * FROM memo WHERE evaluated = 0 ORDER BY createdAt")
-    suspend fun unevaluatedMemos(): List<MemoWithDetails>
+    @Query("SELECT * FROM memo WHERE instr(lower(body), lower(:query)) > 0 ORDER BY createdAt DESC LIMIT :limit")
+    suspend fun search(
+        query: String,
+        limit: Int,
+    ): List<MemoWithDetails>
 
-    @Query("UPDATE memo SET evaluated = 1 WHERE id = :id")
-    suspend fun markEvaluated(id: String)
-
-    @Query("UPDATE memo SET body = :body, updatedAt = :updatedAt WHERE id = :id")
+    @Query("UPDATE memo SET body = :body WHERE id = :id")
     suspend fun updateBody(
         id: String,
         body: String,
-        updatedAt: Long,
     )
 
-    /** Marks the content as changed at [updatedAt], for example after an attachment was removed. */
-    @Query("UPDATE memo SET updatedAt = :updatedAt WHERE id = :id")
-    suspend fun touch(
+    @Query("UPDATE memo SET archivedAt = :archivedAt WHERE id = :id")
+    suspend fun setArchivedAt(
         id: String,
-        updatedAt: Long,
+        archivedAt: Long?,
     )
 
-    @Transaction
-    @Query("SELECT * FROM memo ORDER BY createdAt")
-    suspend fun allMemos(): List<MemoWithDetails>
+    @Query("SELECT * FROM attachment WHERE memoId = :memoId")
+    suspend fun attachments(memoId: String): List<AttachmentEntity>
 
-    @Query("UPDATE memo SET syncedDigest = :digest WHERE id = :id")
-    suspend fun setSyncedDigest(
-        id: String,
-        digest: String,
-    )
+    /** The server has the file now; the device copy moved to the cache, which the system may clear. */
+    @Query("UPDATE attachment SET remote = 1, path = NULL WHERE id = :id")
+    suspend fun markAttachmentUploaded(id: String)
 
-    @Query("UPDATE attachment SET remote = 1 WHERE id = :id")
-    suspend fun markAttachmentRemote(id: String)
-
-    @Query("UPDATE memo SET archivedAt = :archivedAt, updatedAt = :archivedAt WHERE id = :id")
-    suspend fun archive(
-        id: String,
-        archivedAt: Long,
-    )
-
-    @Delete
-    suspend fun deleteAttachment(attachment: AttachmentEntity)
+    @Query("DELETE FROM attachment WHERE id = :id")
+    suspend fun deleteAttachment(id: String)
 
     @Query("DELETE FROM memo WHERE id = :id")
     suspend fun deleteMemo(id: String)
 
+    @Query("DELETE FROM memo")
+    suspend fun deleteAll()
+
+    @Query("SELECT path FROM attachment WHERE path IS NOT NULL")
+    suspend fun localPaths(): List<String>
+}
+
+@Dao
+interface TaskDao {
+    @Query("SELECT * FROM task WHERE status = 'active' ORDER BY createdAt DESC, id DESC")
+    fun observeActive(): Flow<List<TaskEntity>>
+
+    @Query("SELECT * FROM task WHERE id = :id")
+    suspend fun get(id: String): TaskEntity?
+
+    @Query("SELECT * FROM task WHERE instr(lower(title), lower(:query)) > 0 ORDER BY createdAt DESC LIMIT :limit")
+    suspend fun search(
+        query: String,
+        limit: Int,
+    ): List<TaskEntity>
+
+    @Upsert
+    suspend fun upsert(task: TaskEntity)
+
+    @Query("DELETE FROM task WHERE id = :id")
+    suspend fun delete(id: String)
+
+    @Query("DELETE FROM task")
+    suspend fun deleteAll()
+
     @Transaction
-    @Query("SELECT * FROM memo WHERE archivedAt IS NOT NULL AND archivedAt < :before")
-    suspend fun archivedBefore(before: Long): List<MemoWithDetails>
+    suspend fun replaceAll(tasks: List<TaskEntity>) {
+        deleteAll()
+        tasks.forEach { upsert(it) }
+    }
 }
 
 @Dao
-interface DeliveryDao {
+interface OutboxDao {
     @Insert
-    suspend fun insert(deliveries: List<DeliveryEntity>)
+    suspend fun insert(entry: OutboxEntity): Long
 
-    @Upsert
-    suspend fun upsert(delivery: DeliveryEntity)
+    @Query("SELECT * FROM outbox ORDER BY seq")
+    suspend fun all(): List<OutboxEntity>
 
-    @Query("SELECT * FROM delivery WHERE id = :id")
-    suspend fun get(id: String): DeliveryEntity?
+    @Query("SELECT * FROM outbox ORDER BY seq")
+    fun observeAll(): Flow<List<OutboxEntity>>
 
-    @Query("SELECT * FROM delivery WHERE memoId = :memoId")
-    suspend fun forMemo(memoId: String): List<DeliveryEntity>
+    @Query("SELECT * FROM outbox WHERE seq = :seq")
+    suspend fun get(seq: Long): OutboxEntity?
 
-    @Query("SELECT * FROM delivery WHERE status = :status")
-    suspend fun withStatus(status: String): List<DeliveryEntity>
+    @Query("SELECT COUNT(*) FROM outbox WHERE targetId = :targetId")
+    suspend fun countFor(targetId: String): Int
 
-    @Query("SELECT COUNT(*) FROM delivery WHERE status = :status")
-    fun observeCount(status: String): Flow<Int>
+    @Query("SELECT DISTINCT targetId FROM outbox")
+    suspend fun targets(): List<String>
 
-    @Query("DELETE FROM delivery WHERE id = :id")
-    suspend fun delete(id: String)
-}
+    /** Points the changes waiting for one item at another, when the server answered with its own id. */
+    @Query("UPDATE outbox SET targetId = :to WHERE targetId = :from")
+    suspend fun retarget(
+        from: String,
+        to: String,
+    )
 
-@Dao
-interface DestinationDao {
-    @Upsert
-    suspend fun upsert(destination: DestinationEntity)
+    @Query("SELECT DISTINCT targetId FROM outbox")
+    fun observeTargets(): Flow<List<String>>
 
-    @Query("SELECT * FROM destination ORDER BY name")
-    fun observeAll(): Flow<List<DestinationEntity>>
+    @Query("UPDATE outbox SET attempts = attempts + 1, lastError = :error WHERE seq = :seq")
+    suspend fun recordAttempt(
+        seq: Long,
+        error: String,
+    )
 
-    @Query("SELECT * FROM destination ORDER BY name")
-    suspend fun all(): List<DestinationEntity>
+    @Query("UPDATE outbox SET failed = 1, lastError = :error WHERE seq = :seq")
+    suspend fun markFailed(
+        seq: Long,
+        error: String,
+    )
 
-    @Query("SELECT * FROM destination WHERE id = :id")
-    suspend fun get(id: String): DestinationEntity?
+    @Query("UPDATE outbox SET failed = 0 WHERE seq = :seq")
+    suspend fun clearFailed(seq: Long)
 
-    @Query("DELETE FROM destination WHERE id = :id")
-    suspend fun delete(id: String)
+    @Query("DELETE FROM outbox WHERE seq = :seq")
+    suspend fun delete(seq: Long)
 
-    @Query("DELETE FROM destination")
+    @Query("DELETE FROM outbox")
     suspend fun deleteAll()
-
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertAll(destinations: List<DestinationEntity>)
 }
 
 @Dao
-interface RuleDao {
+interface MetaDao {
     @Upsert
-    suspend fun upsert(rule: RuleEntity)
-
-    @Query("SELECT * FROM rule ORDER BY priority")
-    fun observeAll(): Flow<List<RuleEntity>>
-
-    @Query("SELECT * FROM rule ORDER BY priority")
-    suspend fun all(): List<RuleEntity>
-
-    @Query("SELECT * FROM rule WHERE id = :id")
-    suspend fun get(id: String): RuleEntity?
-
-    @Query("DELETE FROM rule WHERE id = :id")
-    suspend fun delete(id: String)
-
-    @Query("DELETE FROM rule")
-    suspend fun deleteAll()
-
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertAll(rules: List<RuleEntity>)
-}
-
-@Dao
-interface SyncDao {
-    @Upsert
-    suspend fun putTombstone(tombstone: TombstoneEntity)
-
-    @Query("SELECT * FROM tombstone")
-    suspend fun tombstones(): List<TombstoneEntity>
-
-    @Query("DELETE FROM tombstone WHERE memoId = :memoId")
-    suspend fun deleteTombstone(memoId: String)
-
-    @Upsert
-    suspend fun putMeta(meta: SyncMetaEntity)
+    suspend fun put(meta: SyncMetaEntity)
 
     @Query("SELECT value FROM sync_meta WHERE name = :name")
-    suspend fun meta(name: String): String?
+    suspend fun get(name: String): String?
 
     @Query("SELECT * FROM sync_meta")
-    fun observeMeta(): Flow<List<SyncMetaEntity>>
+    fun observeAll(): Flow<List<SyncMetaEntity>>
 
     @Query("DELETE FROM sync_meta")
-    suspend fun clearMeta()
-
-    @Query("DELETE FROM tombstone")
-    suspend fun clearTombstones()
-
-    @Query("UPDATE memo SET syncedDigest = NULL")
-    suspend fun forgetSyncedDigests()
-
-    @Query("UPDATE attachment SET remote = 0")
-    suspend fun forgetRemoteAttachments()
+    suspend fun clear()
 }

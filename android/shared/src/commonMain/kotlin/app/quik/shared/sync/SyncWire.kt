@@ -3,7 +3,7 @@ package app.quik.shared.sync
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
-/** The memo as the sync server exchanges it (add-web-sync design.md, decision 3). */
+/** The memo as the server answers it (`MemoDto` in `src/memo-contract.ts`). Keep the two in step. */
 @Serializable
 data class MemoDto(
     val id: String,
@@ -17,6 +17,8 @@ data class MemoDto(
     val deletedAt: Long? = null,
     val attachments: List<AttachmentDto> = emptyList(),
     val deliveries: List<DeliveryDto> = emptyList(),
+    /** Tag names. The server ignores what the device sends here. */
+    val tags: List<String> = emptyList(),
 )
 
 @Serializable
@@ -50,18 +52,8 @@ data class SyncResponse(
     val changes: List<MemoDto>,
 )
 
-internal val SyncJson =
+val SyncJson =
     Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
     }
-
-/** A short stable digest of what the device would send for a memo; a different digest means the memo changed. */
-internal fun MemoDto.digest(): String {
-    // 64-bit FNV-1a over the UTF-8 bytes of the JSON form.
-    var hash = -0x340d631b7bdddcdbL
-    SyncJson.encodeToString(MemoDto.serializer(), this).encodeToByteArray().forEach { byte ->
-        hash = (hash xor (byte.toLong() and 0xff)) * 0x100000001b3L
-    }
-    return hash.toULong().toString(16)
-}

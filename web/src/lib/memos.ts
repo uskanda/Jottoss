@@ -22,9 +22,9 @@ export function memoState(memo: Memo): MemoState {
   return PRIORITY.find((status) => memo.deliveries.some((d) => d.status === status)) ?? "UNPROCESSED";
 }
 
-/** 送信待ちか送信済みの送信を持つメモは、直すことも消すこともできない（サーバーも断る）。 */
+/** 送信済みか、端末の送信待ちを持つメモは、直すことも消すこともできない（サーバーも断る）。 */
 export function isLocked(memo: Memo): boolean {
-  return memo.deliveries.some((d) => d.status === "PENDING" || d.status === "SENT");
+  return memo.deliveries.some((d) => d.status === "SENT" || (d.status === "PENDING" && d.origin !== "SERVER"));
 }
 
 const ENTRY_LABEL: Record<string, string> = {

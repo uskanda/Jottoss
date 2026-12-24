@@ -81,7 +81,7 @@ class ShareViewModel(
     private var started = false
     private var finished = false
 
-    /** Saves the shared content at once, before the user adds anything (capture spec). */
+    /** Saves the shared content at once, before the user adds anything (docs/android.md, "記録の入口"). */
     fun start(
         content: SharedContent,
         sourceApp: String?,
@@ -95,21 +95,19 @@ class ShareViewModel(
                 state.value = ShareState.Rejected
                 return@launch
             }
-            val id = ctx.container.inbox.capture(content.text, EntryPoint.SHARE, sourceApp, copied.files)
+            // Saved here at once, so nothing is lost if the screen goes away; sent to the server when it closes.
+            val id = ctx.container.memos.capture(content.text, EntryPoint.SHARE, sourceApp, copied.files, sendNow = false)
             state.value = ShareState.Saved(id, content.text, copied.files.size)
         }
     }
 
-    /** Closing the append screen completes the capture: append the text, then run the rules. */
+    /** Closing the append screen completes the capture: append the text, then send the memo to the server. */
     fun finish() {
         val saved = state.value as? ShareState.Saved ?: return
         if (finished) return
         finished = true
         val ctx = getApplication<Application>()
-        ctx.container.scope.launch {
-            ctx.container.inbox.appendBody(saved.memoId, addition)
-            ctx.container.inbox.evaluate(saved.memoId)
-        }
+        ctx.container.scope.launch { ctx.container.memos.finishCapture(saved.memoId, addition) }
     }
 }
 

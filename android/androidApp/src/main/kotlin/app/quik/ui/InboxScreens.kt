@@ -1,10 +1,6 @@
 package app.quik.ui
 
-import android.Manifest
-import android.os.Build
 import android.text.format.DateFormat
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -17,7 +13,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -32,6 +27,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -46,45 +42,21 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
-import androidx.core.content.edit
 import app.quik.AppContainer
 import app.quik.R
 import app.quik.container
-import app.quik.shared.db.DeliveryEntity
+import app.quik.shared.data.ReplicationStatus
+import app.quik.shared.db.AttachmentEntity
 import app.quik.shared.db.MemoWithDetails
-import app.quik.shared.db.toModel
-import app.quik.shared.inbox.JudgeOutcome
-import app.quik.shared.model.DeliveryStatus
-import app.quik.shared.model.MemoState
-import app.quik.shared.model.memoState
-import app.quik.shared.sync.SyncEngine
-import app.quik.shared.task.ConvertOutcome
+import app.quik.shared.db.tagList
+import app.quik.shared.model.EntryPoint
+import app.quik.shared.model.label
 import coil3.compose.AsyncImage
-import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import java.io.File
 
 /** How much of its width a card must be swiped, so that scrolling does not make tasks. */
 private const val SWIPE_PART = 0.4f
-
-fun MemoState.label(): String =
-    when (this) {
-        MemoState.UNPROCESSED -> "未処理"
-        MemoState.AWAITING_CONFIRMATION -> "確認待ち"
-        MemoState.PENDING -> "送信待ち"
-        MemoState.SENT -> "送信済み"
-        MemoState.FAILED -> "失敗"
-    }
-
-private fun DeliveryStatus.label(): String =
-    when (this) {
-        DeliveryStatus.AWAITING_CONFIRMATION -> "確認待ち"
-        DeliveryStatus.PENDING -> "送信待ち"
-        DeliveryStatus.SENT -> "送信済み"
-        DeliveryStatus.FAILED -> "失敗"
-    }
-
-private fun MemoWithDetails.state() = memoState(deliveries.map { it.toModel() })
 
 private fun MemoWithDetails.title(): String =
     memo.body
@@ -100,95 +72,48 @@ internal fun formatTime(millis: Long): String {
     return DateFormat.getMediumDateFormat(context).format(millis) + " " + DateFormat.getTimeFormat(context).format(millis)
 }
 
-/** Ids of the enabled rules that have a fuzzy condition; a delivery awaiting confirmation by one was routed by the LLM. */
+/** The ids of memos and tasks with changes the server has not taken yet. */
 @Composable
-private fun rememberLlmRuleIds(): Set<String> {
-    val rules by LocalContext.current.container.db
-        .ruleDao()
-        .observeAll()
+private fun rememberUnsent(container: AppContainer): Set<String> {
+    val ids by container.db
+        .outboxDao()
+        .observeTargets()
         .collectAsState(initial = emptyList())
-    return remember(rules) {
-        rules
-            .map { it.toModel() }
-            .filter { it.enabled && it.usesLlm }
-            .map { it.id }
-            .toSet()
-    }
+    return ids.toSet()
 }
 
-private fun DeliveryEntity.awaitsByLlm(llmRuleIds: Set<String>) =
-    status == DeliveryStatus.AWAITING_CONFIRMATION.name && ruleId?.let { it in llmRuleIds } == true
-
-private fun JudgeOutcome.message(): String? =
-    when (this) {
-        is JudgeOutcome.Routed -> "LLMの判定で転送先が決まりました。内容を確かめて、送信を承認してください。"
-        JudgeOutcome.NoMatch -> "LLMの判定では、当たるルールがありませんでした。"
-        JudgeOutcome.NoCandidates -> "このメモについて判定できる、自然文の条件のルールがありません。"
-        JudgeOutcome.Skipped -> null
-        is JudgeOutcome.Unavailable -> "LLMの判定を得られませんでした。$message"
-    }
-
+/** The memos not archived, newest first (docs/android.md, "メモ"). The list is the copy on the device. */
 @Composable
 fun InboxScreen(nav: Navigator) {
     val context = LocalContext.current
     val notices = LocalNotices.current
-    val reachable = rememberReachable()
     var titling by remember { mutableStateOf<String?>(null) }
     val container = context.container
     val memos by container.db
         .memoDao()
         .observeInbox()
         .collectAsState(initial = emptyList())
-    var filter by remember { mutableStateOf<MemoState?>(null) }
-    val llmRuleIds = rememberLlmRuleIds()
-    val notificationLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
-
-    LaunchedEffect(Unit) {
-        // Pending sends may have been postponed by the system; register them again (design.md, Risks).
-        container.db
-            .deliveryDao()
-            .withStatus(DeliveryStatus.PENDING.name)
-            .forEach { container.scheduler.schedule(it.id) }
-        val prefs = context.getSharedPreferences("inbox", android.content.Context.MODE_PRIVATE)
-        if (Build.VERSION.SDK_INT >= 33 && !prefs.getBoolean("notificationAsked", false)) {
-            prefs.edit { putBoolean("notificationAsked", true) }
-            notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-        }
-    }
+    val unsent = rememberUnsent(container)
+    val status by container.replicator.observeStatus().collectAsState(initial = ReplicationStatus(null, null, false, emptyList()))
 
     TabScreen(Screen.Tab.INBOX, nav, actions = {
         TextButton(onClick = { nav.go(Screen.Archive) }) { Text("アーカイブ", color = MaterialTheme.colorScheme.onSurfaceVariant) }
     }) {
-        val states = memos.map { it.state() }
-        val awaiting = states.count { it == MemoState.AWAITING_CONFIRMATION }
-        val failed = states.count { it == MemoState.FAILED }
-        if (awaiting + failed > 0) {
-            Text(
-                listOfNotNull(
-                    "確認待ち ${awaiting}件".takeIf { awaiting > 0 },
-                    "失敗 ${failed}件".takeIf { failed > 0 },
-                ).joinToString("・"),
-                style = MaterialTheme.typography.labelLarge,
-                color = if (failed > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Tokens.spacingSm)) {
-            FilterChip(selected = filter == null, onClick = { filter = null }, label = { Text("すべて") })
-            MemoState.entries.forEach { state ->
-                FilterChip(selected = filter == state, onClick = { filter = state }, label = { Text(state.label()) })
-            }
-        }
-        val shown = memos.filter { filter == null || it.state() == filter }
+        UnsentNotice(
+            status.offline,
+            status.pending.size - status.failed.size,
+            status.failed.size,
+            status.lastError,
+            status.lastPullAt,
+            onRetry = container::refresh,
+        )
         Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Tokens.spacingSm)) {
-            if (shown.isEmpty()) Text("メモはありません。", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            shown.forEach { item ->
+            if (memos.isEmpty()) Text("メモはありません。", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            memos.forEach { item ->
                 key(item.memo.id) {
                     // A memo without text has no title to take, so the user is asked for one.
                     val convert: suspend () -> Boolean = {
-                        if (!reachable) {
-                            notices.show("通信できないので、ToDoにはできません。")
-                            false
-                        } else if (item.memo.body.isBlank()) {
+                        if (item.memo.body.isBlank()) {
                             titling = item.memo.id
                             false
                         } else {
@@ -199,9 +124,9 @@ fun InboxScreen(nav: Navigator) {
                     SwipeToTask(onSwipe = convert) {
                         InboxCard(
                             item,
-                            llmRuleIds,
+                            unsent = item.memo.id in unsent,
                             onOpen = { nav.go(Screen.MemoDetail(item.memo.id)) },
-                            onConvert = press.takeIf { reachable },
+                            onConvert = press,
                         )
                     }
                 }
@@ -220,21 +145,19 @@ fun InboxScreen(nav: Navigator) {
 @Composable
 private fun InboxCard(
     item: MemoWithDetails,
-    llmRuleIds: Set<String>,
+    unsent: Boolean,
     onOpen: () -> Unit,
-    /** Null while the server cannot be reached. */
-    onConvert: (() -> Unit)?,
+    onConvert: () -> Unit,
 ) {
-    val state = item.state()
     // The swipe has a way without a gesture: an action a screen reader offers.
-    val actions = listOfNotNull(onConvert?.let { CustomAccessibilityAction("ToDoにする") { true.also { _ -> it() } } })
+    val actions = listOf(CustomAccessibilityAction("ToDoにする") { true.also { onConvert() } })
     Card(onClick = onOpen, modifier = Modifier.semantics { customActions = actions }) {
         Text(item.title(), style = MaterialTheme.typography.bodyMedium, maxLines = 2)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.spacingSm)) {
-            StatusChip(state.label(), isError = state == MemoState.FAILED)
-            if (state == MemoState.AWAITING_CONFIRMATION && item.deliveries.any { it.awaitsByLlm(llmRuleIds) }) {
-                StatusChip("LLMの判定")
-            }
+            if (unsent) StatusChip("未送信")
+            item.memo.tags
+                .tagList()
+                .forEach { StatusChip("#$it") }
             Text(
                 formatTime(item.memo.createdAt),
                 style = MaterialTheme.typography.labelSmall,
@@ -276,30 +199,22 @@ private fun SwipeToTask(
     ) { content() }
 }
 
-/**
- * Turns a memo into a task and says what happened. Returns whether the memo left the Inbox. It goes on when the
- * screen is left, so a memo is not half converted.
- */
+/** Turns a memo into a task and archives it; offline, both wait on the device. Returns whether it worked. */
 private suspend fun convertToTask(
     container: AppContainer,
     notices: Notices,
     memoId: String,
     title: String? = null,
 ): Boolean {
-    val outcome = container.scope.async { container.taskMaker.fromMemo(memoId, title) }.await()
-    notices.show(
-        when (outcome) {
-            is ConvertOutcome.Done ->
-                when {
-                    !outcome.created -> "このメモは、もうToDoになっています（${outcome.task.status.label()}）"
-                    outcome.archived -> "ToDoにしました"
-                    else -> "ToDoにしました。送信が終わるまで、メモは一覧に残ります"
-                }
-            is ConvertOutcome.Failed -> "ToDoにできませんでした。${outcome.cause.message}"
-            ConvertOutcome.Gone -> "このメモは削除されています"
-        },
-    )
-    return outcome is ConvertOutcome.Done && outcome.archived
+    val taskId = container.memos.toTask(memoId, title)
+    if (taskId == null) {
+        notices.show("このメモは削除されています")
+        return false
+    }
+    notices.show("ToDoにしました", action = "元に戻す") {
+        container.scope.launch { container.memos.setArchived(memoId, false) }
+    }
+    return true
 }
 
 @Composable
@@ -330,12 +245,31 @@ private fun TaskTitleDialog(
     )
 }
 
+/** An image of an attachment: the file on the device, or the server's copy fetched when shown. */
+@Composable
+private fun AttachmentImage(attachment: AttachmentEntity) {
+    val container = LocalContext.current.container
+    val file by produceState<File?>(null, attachment.id, attachment.path) { value = container.remoteFiles.fileFor(attachment) }
+    val shown = file
+    if (shown != null) {
+        AsyncImage(
+            model = shown,
+            contentDescription = attachment.fileName,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.size(Tokens.thumbnail).clip(MaterialTheme.shapes.medium),
+        )
+    } else {
+        Card(onClick = null, modifier = Modifier.size(Tokens.thumbnail)) {
+            Text("画像", style = MaterialTheme.typography.labelLarge)
+        }
+    }
+}
+
 @Composable
 fun MemoDetailScreen(
     id: String,
     nav: Navigator,
     modifier: Modifier = Modifier,
-    chooseDestination: Boolean = false,
 ) {
     val context = LocalContext.current
     val container = context.container
@@ -344,31 +278,21 @@ fun MemoDetailScreen(
         .memoDao()
         .observeMemo(id)
         .collectAsState(initial = null)
-    val destinations by container.destinations.observeAll().collectAsState(initial = emptyList())
-    var choosing by remember(id) { mutableStateOf(chooseDestination) }
     var body by remember(id) { mutableStateOf<String?>(null) }
-    var editable by remember(id) { mutableStateOf(false) }
-    val syncConfigured = remember { container.syncSettings.load() != null }
-    val llmRuleIds = rememberLlmRuleIds()
-    var judging by remember(id) { mutableStateOf(false) }
-    var judgeMessage by remember(id) { mutableStateOf<String?>(null) }
     val notices = LocalNotices.current
-    val reachable = rememberReachable()
-    var converting by remember(id) { mutableStateOf(false) }
     var titling by remember(id) { mutableStateOf(false) }
+    var confirmingDelete by remember(id) { mutableStateOf(false) }
+    val unsent = id in rememberUnsent(container)
     val convert: (String?) -> Unit = { title ->
-        converting = true
         scope.launch {
             // What was typed but not saved belongs to the task too.
-            body?.takeIf { editable && it != details?.memo?.body }?.let { container.inbox.updateBody(id, it) }
+            body?.takeIf { it != details?.memo?.body }?.let { container.memos.updateBody(id, it) }
             if (convertToTask(container, notices, id, title)) nav.back()
-            converting = false
         }
     }
 
     LaunchedEffect(details) {
         val d = details ?: return@LaunchedEffect
-        editable = container.inbox.canEdit(id)
         if (body == null) body = d.memo.body
     }
 
@@ -379,32 +303,24 @@ fun MemoDetailScreen(
             return@SubScreen
         }
         Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Tokens.spacingSm)) {
-            d.deliveries.filter { it.status == DeliveryStatus.FAILED.name }.forEach { failed ->
-                val name = destinations.find { it.id == failed.destinationId }?.name ?: "転送先"
-                ErrorBanner("${name}への送信に失敗しました: ${failed.lastError ?: "不明な理由"}")
-            }
+            val entry = EntryPoint.entries.find { it.name == d.memo.entryPoint }?.label()
             Text(
-                formatTime(d.memo.createdAt),
+                listOfNotNull(formatTime(d.memo.createdAt), entry, "未送信".takeIf { unsent }).joinToString("・"),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             OutlinedTextField(
                 value = body ?: d.memo.body,
                 onValueChange = { body = it },
-                enabled = editable,
                 modifier = Modifier.fillMaxWidth().heightIn(min = Tokens.minTouch),
                 textStyle = MaterialTheme.typography.bodyLarge,
-                supportingText = { if (!editable) Text("送信待ちまたは送信済みのため編集できません。") },
             )
-            if (editable && body != null && body != d.memo.body) {
-                Button(onClick = { scope.launch { container.inbox.updateBody(id, body!!) } }) { Text("本文を保存") }
+            if (body != null && body != d.memo.body) {
+                Button(onClick = { scope.launch { container.memos.updateBody(id, body!!) } }) { Text("本文を保存") }
             }
-            if (d.memo.archivedAt == null) {
-                OutlinedButton(
-                    enabled = reachable && !converting,
-                    onClick = { if ((body ?: d.memo.body).isBlank()) titling = true else convert(null) },
-                ) { Text(if (converting) "ToDoにしています…" else "ToDoにする") }
-                if (!reachable) StatusText("通信できないので、ToDoにはできません。")
+            val tags = d.memo.tags.tagList()
+            if (tags.isNotEmpty()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(Tokens.spacingSm)) { tags.forEach { StatusChip("#$it") } }
             }
             if (d.attachments.isNotEmpty()) {
                 Row(
@@ -414,83 +330,36 @@ fun MemoDetailScreen(
                     d.attachments.forEach { a ->
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             if (a.mimeType.startsWith("image/")) {
-                                AsyncImage(
-                                    model = File(a.path),
-                                    contentDescription = a.fileName,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.size(Tokens.thumbnail).clip(MaterialTheme.shapes.medium),
-                                )
+                                AttachmentImage(a)
                             } else {
                                 Card(onClick = null, modifier = Modifier.size(Tokens.thumbnail)) {
                                     Text(if (a.mimeType.startsWith("video/")) "動画" else "PDF", style = MaterialTheme.typography.labelLarge)
                                 }
                             }
-                            if (editable) {
-                                TextButton(onClick = { scope.launch { container.inbox.removeAttachment(id, a.id) } }) { Text("外す") }
-                            }
+                            TextButton(onClick = { scope.launch { container.memos.removeAttachment(id, a.id) } }) { Text("外す") }
                         }
                     }
                 }
             }
-            if (syncConfigured && d.attachments.any { it.sizeBytes > SyncEngine.MAX_ATTACHMENT_BYTES }) {
-                Text(
-                    "25MBを超える添付は同期されず、この端末にだけ残ります。",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-
-            Text("転送先", style = MaterialTheme.typography.labelLarge)
-            if (d.deliveries.isEmpty()) Text("まだ振り分けていません。", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            d.deliveries.forEach { delivery ->
-                val status = DeliveryStatus.valueOf(delivery.status)
-                Card(onClick = null) {
-                    Text(destinations.find { it.id == delivery.destinationId }?.name ?: "（削除された転送先）")
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.spacingSm)) {
-                        StatusChip(status.label(), isError = status == DeliveryStatus.FAILED)
-                        if (delivery.awaitsByLlm(llmRuleIds)) StatusChip("LLMの判定")
-                        delivery.sentAt?.let { Text(formatTime(it), style = MaterialTheme.typography.labelSmall) }
-                    }
-                    if (delivery.awaitsByLlm(llmRuleIds)) {
-                        Text(
-                            "LLMの判定で決まった転送先です。承認するまで送りません。",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    if (status == DeliveryStatus.FAILED) {
-                        TextButton(onClick = { scope.launch { container.inbox.retry(delivery.id) } }) { Text("再送") }
-                    }
-                }
-            }
-            // inbox spec, "利用者による再判定": only for an unprocessed memo, and only while a rule could be judged.
-            if (d.deliveries.isEmpty() && d.memo.archivedAt == null && llmRuleIds.isNotEmpty()) {
-                OutlinedButton(enabled = !judging, onClick = {
-                    judging = true
-                    judgeMessage = "LLMに判定を求めています。"
-                    scope.launch {
-                        judgeMessage = container.inbox.judge(id).message()
-                        judging = false
-                    }
-                }) { Text("LLMで判定する") }
-            }
-            judgeMessage?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            val awaiting = d.deliveries.any { it.status == DeliveryStatus.AWAITING_CONFIRMATION.name }
             Row(horizontalArrangement = Arrangement.spacedBy(Tokens.spacingSm)) {
-                if (awaiting) {
-                    Button(onClick = { scope.launch { container.inbox.confirm(id) } }) { Text("送信") }
-                    OutlinedButton(onClick = { scope.launch { container.inbox.keepInInbox(id) } }) { Text("メモに残す") }
-                }
                 if (d.memo.archivedAt == null) {
-                    OutlinedButton(onClick = { choosing = true }) { Text(if (awaiting) "転送先を変える" else "転送先を選んで送る") }
+                    OutlinedButton(onClick = { if ((body ?: d.memo.body).isBlank()) titling = true else convert(null) }) {
+                        Text("ToDoにする")
+                    }
+                    OutlinedButton(onClick = {
+                        scope.launch {
+                            container.memos.setArchived(id, true)
+                            nav.back()
+                            notices.show("アーカイブしました", action = "元に戻す") {
+                                container.scope.launch { container.memos.setArchived(id, false) }
+                            }
+                        }
+                    }) { Text("アーカイブ") }
+                } else {
+                    OutlinedButton(onClick = { scope.launch { container.memos.setArchived(id, false) } }) { Text("メモ一覧に戻す") }
                 }
             }
-            TextButton(onClick = {
-                scope.launch {
-                    container.inbox.delete(id)
-                    nav.back()
-                }
-            }) { Text("このメモを削除", color = MaterialTheme.colorScheme.error) }
+            TextButton(onClick = { confirmingDelete = true }) { Text("このメモを削除", color = MaterialTheme.colorScheme.error) }
         }
 
         if (titling) {
@@ -500,32 +369,21 @@ fun MemoDetailScreen(
             }
         }
 
-        if (choosing) {
+        if (confirmingDelete) {
             AlertDialog(
-                onDismissRequest = { choosing = false },
-                title = { Text("転送先を選ぶ") },
-                text = {
-                    Column {
-                        if (destinations.isEmpty()) Text("転送先がありません。メニューの「転送先」から追加してください。")
-                        destinations.forEach { dest ->
-                            TextButton(
-                                onClick = {
-                                    choosing = false
-                                    scope.launch {
-                                        if (d.deliveries.any { it.status == DeliveryStatus.AWAITING_CONFIRMATION.name }) {
-                                            container.inbox.changeDestination(id, dest.id)
-                                        } else {
-                                            container.inbox.route(id, dest.id)
-                                        }
-                                    }
-                                },
-                                modifier = Modifier.fillMaxWidth(),
-                            ) { Text(dest.name, modifier = Modifier.fillMaxWidth()) }
+                onDismissRequest = { confirmingDelete = false },
+                title = { Text("メモを削除しますか") },
+                text = { Text("サーバーからも消え、元に戻せません。このメモから作ったメディアとブックマークは残ります。") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        confirmingDelete = false
+                        scope.launch {
+                            container.memos.delete(id)
+                            nav.back()
                         }
-                    }
+                    }) { Text("削除する", color = MaterialTheme.colorScheme.error) }
                 },
-                confirmButton = {},
-                dismissButton = { TextButton(onClick = { choosing = false }) { Text("やめる") } },
+                dismissButton = { TextButton(onClick = { confirmingDelete = false }) { Text("やめる") } },
             )
         }
     }
@@ -541,22 +399,14 @@ fun ArchiveScreen(
         .memoDao()
         .observeArchive()
         .collectAsState(initial = emptyList())
-    val destinations by context.container.destinations
-        .observeAll()
-        .collectAsState(initial = emptyList())
     SubScreen("アーカイブ", nav::back, modifier) {
         Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Tokens.spacingSm)) {
-            if (memos.isEmpty()) Text("送信を終えたメモや、ToDoにしたメモはまだありません。", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (memos.isEmpty()) Text("アーカイブしたメモや、ToDoにしたメモはまだありません。", color = MaterialTheme.colorScheme.onSurfaceVariant)
             memos.forEach { item ->
-                // Without a send, the memo was archived because it became a task, here or in the web app.
-                val how =
-                    item.deliveries
-                        .joinToString("、") { d -> destinations.find { it.id == d.destinationId }?.name ?: "削除された転送先" }
-                        .ifEmpty { "送信なし" }
                 Card(onClick = { nav.go(Screen.MemoDetail(item.memo.id)) }) {
                     Text(item.title(), style = MaterialTheme.typography.bodyMedium, maxLines = 2)
                     Text(
-                        "$how ・ ${formatTime(item.deliveries.mapNotNull { it.sentAt }.maxOrNull() ?: item.memo.archivedAt!!)}",
+                        formatTime(item.memo.archivedAt ?: item.memo.createdAt),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

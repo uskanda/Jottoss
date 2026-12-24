@@ -1,5 +1,5 @@
 import { createMcpHandler } from "@modelcontextprotocol/server";
-import { Hono, type Context } from "hono";
+import { Hono, type Context, type Next } from "hono";
 import { accessAuth, type AccessKeys } from "./auth";
 import { isTaskStatus, type Operator, type TaskFields } from "./domain/task";
 import { isReviewAction } from "./domain/review";
@@ -13,7 +13,8 @@ import { subscribe, unsubscribe, type Subscription } from "./notify";
 import { libraryRoutes } from "./library-routes";
 import { listBookmarks, listMedia } from "./library";
 import { memoRoutes } from "./memo-routes";
-import { createWebMemo, getMemo, listMemos } from "./memos";
+import { forwarderFromEnv, runForwarding, type Forwarder } from "./forwarding";
+import { createWebMemo, editWebMemo, getMemo, listMemos } from "./memos";
 import { newId } from "./domain/id";
 import { fxTwitter, type PostSource } from "./xpost";
 import { vapidPublicKey } from "./webpush";
@@ -42,6 +43,8 @@ export type Deps = {
   calendar: (env: Env) => Calendar | null;
   /** X のポストを読む手段。テストで差し替える。省くと FxTwitter に問い合わせる。 */
   xSource?: PostSource;
+  /** メモの転送。null なら転送しない。省くと環境変数 FORWARDING を読む。 */
+  forwarder?: (env: Env) => Forwarder | null;
 };
 
 export function createApp(deps: Deps) {
@@ -54,6 +57,20 @@ export function createApp(deps: Deps) {
   });
   app.use("/api/*", accessAuth(deps.accessKeys));
   app.use("/mcp", accessAuth(deps.accessKeys));
+
+  // メモを書き換える要求の後、応答を返してから転送する。届かなかった分は Cron が拾う。
+  const forwarderFor = deps.forwarder ?? ((env: Env) => forwarderFromEnv(env));
+  const forwardAfter = async (c: Context<{ Bindings: Env }>, next: Next) => {
+    await next();
+    if (c.req.method === "GET" || c.res.status >= 400) return;
+    const forwarder = forwarderFor(c.env);
+    if (forwarder) c.executionCtx.waitUntil(runForwarding({ db: c.env.DB, files: c.env.FILES }, forwarder, deps.now().getTime()));
+  };
+  // "/api/memos/*" は "/api/memos" にも合う。
+  app.use("/api/memos/*", forwardAfter);
+  app.use("/api/sync", forwardAfter);
+  app.use("/api/attachments/*", forwardAfter);
+  app.use("/api/tasks/:id/memo", forwardAfter);
 
   /** タスクを書き換えた後、応答を返してからカレンダーに反映する。 */
   const syncLater = (c: Context<{ Bindings: Env }>, taskId: string) => {
@@ -178,28 +195,40 @@ export function createApp(deps: Deps) {
   // メディア（画像と動画）とブックマーク（Web ページ）。取り込みのプログラムが作り、Web が一覧で見せる。
   app.route("/api", libraryRoutes({ now: () => deps.now().getTime() }));
 
-  // 「ToDoにする」。メモから元のメモの id を持つタスクを作る。メモはそのまま残す。
+  // 「ToDoにする」。メモから元のメモの id を持つタスクを作る。メモは残す。
   // 同じメモから2回呼んでも、最初に作ったタスクを返す。
+  // 端末は id（ULID）を決めて送れる。archive が true ならメモをアーカイブする（作り直しでも同じ）。
   app.post("/api/memos/:id/task", async (c) => {
     const memo = await getMemo(c.env.DB, c.req.param("id"));
     if (!memo || memo.deletedAt != null) return c.json({ error: "メモがない" }, 404);
-    const made = await findTaskFromMemo(c.env.DB, memo.id);
-    if (made) return c.json({ task: made, created: false });
     const body = await readJson(c.req.raw);
     if (body.title !== undefined && typeof body.title !== "string") return c.json({ error: "title は文字列で指定する" }, 400);
+    if (body.id !== undefined && (typeof body.id !== "string" || !ULID.test(body.id))) return c.json({ error: "id は ULID で指定する" }, 400);
+    if (body.archive !== undefined && typeof body.archive !== "boolean") return c.json({ error: "archive は true か false にする" }, 400);
+    const archive = async () => {
+      if (body.archive === true && memo.archivedAt == null) {
+        await editWebMemo({ db: c.env.DB, files: c.env.FILES }, memo.id, { archived: true }, deps.now().getTime());
+      }
+    };
+    const made = await findTaskFromMemo(c.env.DB, memo.id);
+    if (made) {
+      await archive();
+      return c.json({ task: made, created: false });
+    }
     const text = memo.body.trim();
     const title = (typeof body.title === "string" ? body.title.trim() : "") || firstLine(text);
     if (!title) return c.json({ error: "本文の無いメモは、title を指定する" }, 400);
     const fields: TaskFields = { title, memo: text === title || text === "" ? null : text, hard_due: null, soft_target: null, project_id: null };
     const now = deps.now();
-    const task = await createTask(c.env.DB, fields, [], now, undefined, memo.id, operator(c));
+    const task = await createTask(c.env.DB, fields, [], now, typeof body.id === "string" ? body.id : undefined, memo.id, operator(c));
+    await archive();
     const suggester = deps.suggester(c.env);
     if (suggester) c.executionCtx.waitUntil(suggestForNewTask(c.env.DB, suggester, task, now));
     return c.json({ task, created: true }, 201);
   });
 
   // 「メモに戻す」。「ToDoにする」の逆で、タスクを消してタイトルだけをメモに残す。画面は先に本人に確かめる。
-  // メモから作ったタスクで元のメモが残っていれば、そのメモに戻す（新しいメモは作らない）。
+  // メモから作ったタスクで元のメモが残っていれば、そのメモに戻す（新しいメモは作らない）。アーカイブしてあれば外す。
   app.post("/api/tasks/:id/memo", async (c) => {
     const task = await getTask(c.env.DB, c.req.param("id"));
     if (!task) return c.json({ error: "タスクがない" }, 404);
@@ -218,6 +247,11 @@ export function createApp(deps: Deps) {
     }
     const now = deps.now();
     let memo = original;
+    // 端末は「ToDoにする」でメモをアーカイブするので、戻すときはアーカイブを外して一覧に戻す。
+    if (memo?.archivedAt != null) {
+      const restored = await editWebMemo({ db: c.env.DB, files: c.env.FILES }, memo.id, { archived: false }, now.getTime());
+      if ("memo" in restored) memo = restored.memo;
+    }
     if (!memo) {
       const made = await createWebMemo({ db: c.env.DB, files: c.env.FILES }, { id: newId(now), body: task.title, sourceApp: null, tags: [] }, now.getTime());
       if ("error" in made) return c.json({ error: made.error }, made.status);

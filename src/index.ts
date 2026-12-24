@@ -5,6 +5,7 @@ import { runWeeklyPush } from "./notify";
 import { webPusher } from "./webpush";
 import { googleCalendar, googleConfig } from "./google";
 import { DEFAULT_MODEL, workersAiSuggester } from "./suggest";
+import { FORWARD_CRON, forwarderFromEnv, runForwarding } from "./forwarding";
 
 // Google の設定がそろっていればカレンダーへ同期する。欠けていれば同期しない。
 // アクセストークンを要求をまたいで使い回すため、同じ設定のあいだは同じものを返す。
@@ -36,8 +37,9 @@ export default {
   fetch: app.fetch,
   async scheduled(controller, env, ctx) {
     const now = new Date(controller.scheduledTime);
-    // 毎日の処理のほかに Cron は1つだけあり、週次レビューの通知に使う（wrangler.toml）。
+    // Cron は3つある（wrangler.toml）。毎日の処理、転送、週次レビューの通知。
     if (controller.cron === DAILY_CRON) ctx.waitUntil(runDaily(env, now, calendarFor(env)));
+    else if (controller.cron === FORWARD_CRON) ctx.waitUntil(runForwarding({ db: env.DB, files: env.FILES }, forwarderFromEnv(env), now.getTime()));
     else ctx.waitUntil(runWeeklyPush(env, now, pusherFor(env)));
   },
 } satisfies ExportedHandler<Env>;

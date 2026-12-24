@@ -5,6 +5,7 @@ import worker from "../src/index";
 import type { Calendar } from "../src/calendar";
 import type { Suggester } from "../src/suggest";
 import type { PostSource } from "../src/xpost";
+import type { Forwarder } from "../src/forwarding";
 
 type Json = Record<string, any>;
 export type Reply = { status: number; body: Json };
@@ -14,7 +15,14 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 // API を外から叩く利用者の視点で、時計と乱数だけを差し替えたアプリを作る。
 export function jottoss(
   start: string,
-  options: { env?: Partial<Env>; accessKeys?: Deps["accessKeys"]; suggester?: Suggester; calendar?: Calendar; xSource?: PostSource } = {},
+  options: {
+    env?: Partial<Env>;
+    accessKeys?: Deps["accessKeys"];
+    suggester?: Suggester;
+    calendar?: Calendar;
+    xSource?: PostSource;
+    forwarder?: Forwarder;
+  } = {},
 ) {
   let now = new Date(start);
   let random = () => 0.5;
@@ -26,6 +34,8 @@ export function jottoss(
     calendar: () => options.calendar ?? null,
     // テストは外に問い合わせない。X のポストを読むテストは偽物を渡す。
     xSource: options.xSource ?? (async () => ({ kind: "failed", message: "テストでは X を読まない" })),
+    // テストは外へ転送しない。転送のテストは偽物の送り先を渡す。
+    forwarder: () => options.forwarder ?? null,
   });
   const bindings = { ...env, ...options.env };
   // 応答の後に動く処理（waitUntil）。settle で終わるのを待つ。

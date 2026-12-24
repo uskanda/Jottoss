@@ -3,10 +3,6 @@ plugins {
     alias(libs.plugins.compose.compiler)
 }
 
-// Debug builds only: `scripts/webhook-sink/make-cert.sh` writes a development CA and a network security config that
-// trusts it into this git-ignored directory. Without it the debug build trusts the system CAs only, as release does.
-val devCaRes = file("src/debugLocal/res")
-
 android {
     namespace = "app.quik"
     compileSdk = 37
@@ -17,17 +13,6 @@ android {
         targetSdk = 37
         versionCode = 1
         versionName = "0.1.0"
-    }
-
-    buildTypes {
-        debug {
-            manifestPlaceholders["networkSecurityConfig"] =
-                if (devCaRes.isDirectory) "@xml/dev_ca_network_security_config" else "@xml/debug_network_security_config"
-        }
-    }
-
-    sourceSets {
-        if (devCaRes.isDirectory) getByName("debug").res.srcDir(devCaRes)
     }
 
     testOptions {
@@ -67,7 +52,6 @@ dependencies {
     implementation(libs.serialization.json)
     implementation(libs.ktor.client.core)
     implementation(libs.ktor.client.okhttp)
-    implementation(libs.play.services.auth)
 
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)

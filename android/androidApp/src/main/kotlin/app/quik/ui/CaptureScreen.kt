@@ -53,8 +53,8 @@ import androidx.core.content.edit
 import app.quik.R
 import app.quik.capture.PhotoAccess
 import app.quik.capture.RecentImages
-import app.quik.capture.saveAndEvaluate
 import app.quik.capture.saveAsTask
+import app.quik.capture.saveMemo
 import app.quik.shared.model.EntryPoint
 import coil3.compose.AsyncImage
 
@@ -160,7 +160,7 @@ fun CaptureScreen(nav: Navigator) {
                 ) { Text(if (saving) "入れています…" else "ToDoとして保存") }
                 Button(
                     onClick = {
-                        saveAndEvaluate(context, text, EntryPoint.APP, selected.toList())
+                        saveMemo(context, text, EntryPoint.APP, selected.toList())
                         clear()
                     },
                     enabled = (text.isNotBlank() || selected.isNotEmpty()) && !saving,

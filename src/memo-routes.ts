@@ -1,7 +1,7 @@
 // メモ（Inbox）の API。Quik の server/src/routes/ を引き継いだ。app.ts が /api の下に取り付ける。
-// - /api/sync: 端末の同期
+// - /api/sync: 端末の同期。今の端末は、変更を送らずに（changes を空にして）サーバーの変更を受け取るだけに使う
 // - /api/attachments: 添付の実体。端末と Web が使う
-// - /api/memos: Web と Claude（MCP）が使う
+// - /api/memos: Web、Claude（MCP）、端末が使う
 // - /api/x: 端末が X のポストを読む
 
 import { Hono } from "hono";
@@ -10,6 +10,7 @@ import {
   DELIVERY_STATUSES,
   ENTRY_POINTS,
   MAX_ATTACHMENT_BYTES,
+  type EntryPoint,
   type AttachmentDto,
   type DeliveryDto,
   type MemoDetailResponse,
@@ -120,7 +121,15 @@ export function memoRoutes(deps: MemoDeps): App {
     }
     const tags = input.tags === undefined ? [] : parseTags(input.tags);
     if (!tags) return c.json({ error: TAGS_ERROR }, 400);
-    const result = await createWebMemo(stores(c.env), { id: input.id, body: input.body, sourceApp, tags }, deps.now());
+    const entryPoint = input.entryPoint ?? "WEB";
+    if (!(ENTRY_POINTS as readonly unknown[]).includes(entryPoint)) return c.json({ error: `entryPoint は ${ENTRY_POINTS.join("・")} のどれかにする` }, 400);
+    const createdAt = input.createdAt;
+    if (createdAt !== undefined && !isTime(createdAt)) return c.json({ error: "createdAt は Unix 時刻のミリ秒にする" }, 400);
+    const result = await createWebMemo(
+      stores(c.env),
+      { id: input.id, body: input.body, sourceApp, tags, entryPoint: entryPoint as EntryPoint, createdAt },
+      deps.now(),
+    );
     return "error" in result ? c.json({ error: result.error }, result.status) : c.json(result, 201);
   });
 
@@ -180,9 +189,10 @@ export function parseMemoQuery(query: Record<string, string | undefined>): MemoQ
   return { view, q: query.q?.trim() || null, tag: query.tag?.trim() || null, excludeTag: query.excludeTag?.trim() || null, limit };
 }
 
-/** `PATCH /api/memos/:id` の本文。body と tags のどちらか一方でよい。 */
+/** `PATCH /api/memos/:id` の本文。body、tags、archived のどれか1つでよい。 */
 function parseMemoEdit(input: unknown): MemoEdit | string {
-  if (!isRecord(input)) return "body か tags が要る";
+  const missing = "body、tags、archived のどれかが要る";
+  if (!isRecord(input)) return missing;
   const change: MemoEdit = {};
   if ("body" in input) {
     if (typeof input.body !== "string") return "body は文字列にする";
@@ -193,7 +203,11 @@ function parseMemoEdit(input: unknown): MemoEdit | string {
     if (!tags) return TAGS_ERROR;
     change.tags = tags;
   }
-  return Object.keys(change).length > 0 ? change : "body か tags が要る";
+  if ("archived" in input) {
+    if (typeof input.archived !== "boolean") return "archived は true か false にする";
+    change.archived = input.archived;
+  }
+  return Object.keys(change).length > 0 ? change : missing;
 }
 
 /** `POST /api/memos/:id/tags` の本文。add と remove のどちらか一方でよい。 */

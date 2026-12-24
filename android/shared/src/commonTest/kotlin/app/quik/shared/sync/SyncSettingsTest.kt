@@ -1,6 +1,5 @@
 package app.quik.shared.sync
 
-import app.quik.shared.delivery.SecretCipher
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse

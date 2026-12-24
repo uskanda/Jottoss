@@ -2,7 +2,7 @@ package app.quik.shared.security
 
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
-import app.quik.shared.delivery.SecretCipher
+import app.quik.shared.sync.SecretCipher
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator

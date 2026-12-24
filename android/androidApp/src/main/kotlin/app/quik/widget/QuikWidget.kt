@@ -181,9 +181,7 @@ class CaptureImageAction : ActionCallback {
         val uri = parameters[uriKey]?.let(Uri::parse) ?: return
         val app = context.applicationContext
         val stored = withContext(Dispatchers.IO) { runCatching { app.container.attachments.copy(uri) }.getOrNull() } ?: return
-        val inbox = app.container.inbox
-        val id = inbox.capture("", EntryPoint.WIDGET, sourceApp = null, files = listOf(stored))
-        inbox.evaluate(id)
+        app.container.memos.capture("", EntryPoint.WIDGET, sourceApp = null, files = listOf(stored))
         Handler(Looper.getMainLooper()).post { Toast.makeText(app, "保存しました", Toast.LENGTH_SHORT).show() }
     }
 }

@@ -64,18 +64,6 @@ data class TaskEdit(
     val softTarget: String?,
 )
 
-/** A task made from a memo; [created] is false when the memo already had one. */
-data class MemoTask(
-    val task: Task,
-    val created: Boolean,
-)
-
-/** The memo a task went back to. [created] is false when it went back to the memo it was made from. */
-data class TaskMemo(
-    val memoId: String,
-    val created: Boolean,
-)
-
 internal val TaskJson =
     Json {
         ignoreUnknownKeys = true

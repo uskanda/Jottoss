@@ -4,20 +4,16 @@ GRADLE ?= ./gradlew
 TEXTLINT_CONFIG ?= $(HOME)/.local/share/uskn-harness/plugin/skills/japanese-writing/textlintrc.json
 # The harness installs textlint here, with the node it runs on.
 TEXTLINT_BIN ?= $(HOME)/.claude/uskn-harness/tools/bin
-DOCS := README.md $(wildcard scripts/*/README.md) $(wildcard ../docs/android.md)
+DOCS := README.md $(wildcard ../docs/android.md)
 
-.PHONY: verify check scripts docs format
+.PHONY: verify check docs format
 
-verify: check scripts docs
+verify: check docs
 
 # Unit tests, Android Lint, and ktlint for every module, and the iOS compilation of `shared` (no Xcode needed).
 # The iOS tests of `shared` link and run only where Xcode is installed.
 check:
 	$(GRADLE) check --console=plain
-
-# Tests of the development tools under scripts/.
-scripts:
-	node --test scripts/webhook-sink/sink.test.mjs
 
 # Japanese prose rules; skipped when textlint or the harness config is not installed.
 docs:
