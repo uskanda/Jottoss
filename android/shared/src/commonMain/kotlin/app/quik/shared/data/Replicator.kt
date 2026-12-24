@@ -33,7 +33,25 @@ interface AttachmentFiles {
     fun read(path: String): ByteArray?
 
     fun remove(path: String)
+
+    /** Moves a file the server now has into the cache folder, where the app finds it by [attachmentId]. */
+    fun release(
+        path: String,
+        attachmentId: String,
+    )
 }
+
+/** The task a change is about: a memo turned into a task names the task in its payload. */
+fun OutboxEntity.taskId(): String =
+    if (kind == OutboxKind.MEMO_TO_TASK) {
+        SyncJson
+            .parseToJsonElement(payload)
+            .jsonObject["taskId"]
+            ?.jsonPrimitive
+            ?.content ?: targetId
+    } else {
+        targetId
+    }
 
 /** What the app shows about its exchange with the server. */
 data class ReplicationStatus(
@@ -116,12 +134,12 @@ class Replicator(
             while (index < entries.size) {
                 val entry = entries[index]
                 if (entry.failed || entry.targetId in blocked) {
-                    blocked += entry.targetId
+                    blocked += entry.blockKeys()
                     index++
                     continue
                 }
-                if (entry.kind == OutboxKind.LEGACY_PUSH) {
-                    val batch = entries.drop(index).takeWhile { it.kind == OutboxKind.LEGACY_PUSH && !it.failed }.take(LEGACY_BATCH)
+                if (entry.kind in LEGACY_KINDS) {
+                    val batch = entries.drop(index).takeWhile { it.kind in LEGACY_KINDS && !it.failed }.take(LEGACY_BATCH)
                     val error = attempt(batch) { pushLegacy(server, batch) }
                     if (error != null) {
                         stopped = error
@@ -136,7 +154,7 @@ class Replicator(
                         stopped = error
                         break
                     }
-                    blocked += entry.targetId
+                    blocked += entry.blockKeys()
                 }
                 index++
             }
@@ -173,8 +191,14 @@ class Replicator(
         val id = entry.targetId
         when (entry.kind) {
             OutboxKind.CREATE_MEMO -> {
+                if (!upload(server, db.memoDao().getMemo(id) ?: return done(entry))) return done(entry) { removeLocalMemo(id) }
                 val local = db.memoDao().getMemo(id) ?: return done(entry)
-                if (!upload(server, local)) return done(entry) { removeLocalMemo(id) }
+                if (local.attachments.any { !it.remote }) {
+                    // The memo API takes no attachment without its file. The old sync records one that stays on the
+                    // device, such as a file over the size limit, so a memo of only that file is not refused.
+                    server.legacyPush(listOf(local.toLegacyDto()))
+                    return done(entry)
+                }
                 val memo = local.memo
                 val answer = server.createMemo(id, memo.body, memo.entryPoint, memo.sourceApp, memo.createdAt)
                 done(entry) { followUp(entry, memo.body, answer) }
@@ -219,8 +243,12 @@ class Replicator(
                 val title = fields["title"]?.jsonPrimitive?.content
                 val made = server.memoToTask(id, taskId, title)
                 done(entry) {
-                    // The memo already had a task: the one made here stands for nothing on the server.
-                    if (made.task.id != taskId) db.taskDao().delete(taskId)
+                    // The memo already had a task: the one made here stands for nothing on the server, and the changes
+                    // made to it go to that task.
+                    if (made.task.id != taskId) {
+                        db.taskDao().delete(taskId)
+                        db.outboxDao().retarget(taskId, made.task.id)
+                    }
                     applyTaskIfSettled(made.task)
                 }
             }
@@ -296,9 +324,11 @@ class Replicator(
         details: MemoWithDetails,
     ): Boolean {
         details.attachments.filter { !it.remote && it.sizeBytes <= MAX_ATTACHMENT_BYTES }.forEach { attachment ->
-            val data = attachment.path?.let(files::read) ?: return@forEach
+            val path = attachment.path ?: return@forEach
+            val data = files.read(path) ?: return@forEach
             if (!server.upload(attachment.id, details.memo.id, attachment.fileName, attachment.mimeType, data)) return false
-            db.memoDao().markAttachmentRemote(attachment.id)
+            db.memoDao().markAttachmentUploaded(attachment.id)
+            files.release(path, attachment.id)
         }
         return true
     }
@@ -308,10 +338,11 @@ class Replicator(
         server: JottossApi,
         batch: List<OutboxEntity>,
     ) {
-        val memos = batch.mapNotNull { db.memoDao().getMemo(it.targetId) }
+        val memos = batch.filter { it.kind == OutboxKind.LEGACY_PUSH }.mapNotNull { db.memoDao().getMemo(it.targetId) }
         memos.forEach { upload(server, it) }
-        val sent = memos.mapNotNull { db.memoDao().getMemo(it.memo.id) }
-        server.legacyPush(sent.map { it.toLegacyDto() })
+        val sent = memos.mapNotNull { db.memoDao().getMemo(it.memo.id) }.map { it.toLegacyDto() }
+        val deleted = batch.filter { it.kind == OutboxKind.LEGACY_DELETE }.map { deletedDto(it.targetId, it.createdAt) }
+        server.legacyPush(sent + deleted)
         db.inTransaction { batch.forEach { db.outboxDao().delete(it.seq) } }
     }
 
@@ -327,7 +358,8 @@ class Replicator(
                     answer.changes.filter { it.id !in waiting }.forEach { applyServerMemo(it) }
                     putMeta(MetaKey.CURSOR, answer.cursor.toString())
                 }
-                if (db.outboxDao().all().none { it.kind in TASK_KINDS }) {
+                // A refused change waits for the user in 設定 and does not hold the list back.
+                if (db.outboxDao().all().none { it.kind in TASK_KINDS && !it.failed }) {
                     val list = server.today()
                     db.taskDao().replaceAll(list.tasks.map { it.toEntity() })
                     putMeta(MetaKey.DORMANT_COUNT, list.dormantCount.toString())
@@ -444,6 +476,28 @@ class Replicator(
         private val NEVER_SENT_KINDS = setOf(OutboxKind.CREATE_MEMO, OutboxKind.LEGACY_PUSH)
 
         private val TASK_KINDS = setOf(OutboxKind.CREATE_TASK, OutboxKind.PATCH_TASK, OutboxKind.MEMO_TO_TASK)
+
+        private val LEGACY_KINDS = setOf(OutboxKind.LEGACY_PUSH, OutboxKind.LEGACY_DELETE)
+
+        /** What a change that is not sent holds back: its own item, and the task that a memo would become. */
+        private fun OutboxEntity.blockKeys(): Set<String> = setOf(targetId, taskId())
+
+        /** The old sync's form of a deletion. The server keeps the memo when it changed there after [deletedAt]. */
+        private fun deletedDto(
+            id: String,
+            deletedAt: Long,
+        ) = MemoDto(
+            id = id,
+            body = "",
+            createdAt = deletedAt,
+            updatedAt = deletedAt,
+            entryPoint = "APP",
+            sourceApp = null,
+            evaluated = true,
+            archivedAt = null,
+            deletedAt = deletedAt,
+            attachments = emptyList(),
+        )
 
         private fun payload(entry: OutboxEntity): JsonObject =
             if (entry.payload.isEmpty()) JsonObject(emptyMap()) else SyncJson.parseToJsonElement(entry.payload).jsonObject

@@ -99,7 +99,7 @@ class MigrationTest {
 
                 val outbox = db.outboxDao().all()
                 assertEquals(
-                    listOf(OutboxKind.LEGACY_PUSH to "m1", OutboxKind.LEGACY_PUSH to "m2", OutboxKind.DELETE_MEMO to "gone"),
+                    listOf(OutboxKind.LEGACY_PUSH to "m1", OutboxKind.LEGACY_PUSH to "m2", OutboxKind.LEGACY_DELETE to "gone"),
                     outbox.map { it.kind to it.targetId },
                 )
                 // The first pull reads every memo again, tags included.

@@ -68,6 +68,8 @@ const LEASE_MS = 5 * 60 * 1000;
 /** Webhook に載せる添付の合計の上限。 */
 export const WEBHOOK_MAX_BYTES = 10 * 1024 * 1024;
 const CURSOR = "forwarded_rev";
+/** 転送を始めた時刻。これより前に記録したメモは送らない。 */
+const SINCE = "forwarded_since";
 
 type Result = { kind: "sent" } | { kind: "retry"; reason: string } | { kind: "failed"; reason: string };
 
@@ -157,16 +159,22 @@ export function route(config: ForwardingConfig, memo: MemoDto): string[] {
 export async function routeChanged({ db }: Stores, config: ForwardingConfig, now: number): Promise<number> {
   const cursor = await db.prepare("SELECT value FROM memo_counter WHERE name = ?").bind(CURSOR).first<number>("value");
   if (cursor === null) {
-    await db.prepare("INSERT OR IGNORE INTO memo_counter (name, value) VALUES (?, ?)").bind(CURSOR, await currentRev(db)).run();
+    await db.batch([
+      db.prepare("INSERT OR IGNORE INTO memo_counter (name, value) VALUES (?, ?)").bind(CURSOR, await currentRev(db)),
+      db.prepare("INSERT OR IGNORE INTO memo_counter (name, value) VALUES (?, ?)").bind(SINCE, now),
+    ]);
     return 0;
   }
-  const changed = await changesSince(db, cursor);
-  if (changed.length === 0) return 0;
+  const since = (await db.prepare("SELECT value FROM memo_counter WHERE name = ?").bind(SINCE).first<number>("value")) ?? 0;
+  // 先に印の行き先を決め、そこまでの変更だけを読む。読む間に変わったメモは rev が先へ進み、次の実行が拾う。
   const latest = await currentRev(db);
+  const changed = await changesSince(db, cursor, latest);
+  if (changed.length === 0) return 0;
   const statements: D1PreparedStatement[] = [];
   let made = 0;
   for (const memo of changed) {
-    if (memo.deletedAt != null) continue;
+    // 前の版の端末が送り直した古いメモは、転送を始める前のものなので送らない。
+    if (memo.deletedAt != null || memo.createdAt < since) continue;
     const already = new Set(memo.deliveries.map((d) => d.destinationName));
     for (const name of route(config, memo)) {
       if (already.has(name)) continue;

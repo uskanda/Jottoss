@@ -66,15 +66,27 @@ fun saveAsTask(
     val app = context.applicationContext
     app.container.scope.launch {
         val files = copyAttachments(app, uris).files
-        val (title, memo) = splitTaskText(text) ?: return@launch
-        if (files.isEmpty()) {
-            app.container.today.add(title, memo)
-        } else {
-            val id = app.container.memos.capture(text.trim(), entryPoint, sourceApp = null, files = files, sendNow = false)
-            app.container.memos.toTask(id)
-        }
+        val split = splitTaskText(text)
+        val saved =
+            when {
+                split != null && files.isEmpty() -> {
+                    app.container.today.add(split.first, split.second)
+                    "ToDoに入れました"
+                }
+                split != null -> {
+                    val id = app.container.memos.capture(text.trim(), entryPoint, sourceApp = null, files = files, sendNow = false)
+                    app.container.memos.toTask(id)
+                    "ToDoに入れました"
+                }
+                // Files without text give a task no title, so they are kept as a memo, to be made a task from the list.
+                files.isNotEmpty() -> {
+                    app.container.memos.capture("", entryPoint, sourceApp = null, files = files)
+                    "題名が無いので、メモとして保存しました"
+                }
+                else -> return@launch
+            }
         withContext(Dispatchers.Main) {
-            Toast.makeText(app, "ToDoに入れました", Toast.LENGTH_SHORT).show()
+            Toast.makeText(app, saved, Toast.LENGTH_SHORT).show()
             onSaved()
         }
     }

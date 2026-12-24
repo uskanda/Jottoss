@@ -25,6 +25,8 @@ export type DeliveryDto = {
   status: DeliveryStatus;
   lastError: string | null;
   sentAt: number | null;
+  /** 送った側。端末が送ったものは DEVICE、サーバーの転送は SERVER。端末から届く送信には無い。 */
+  origin?: "DEVICE" | "SERVER";
 };
 
 /** 日時はすべて Unix 時刻のミリ秒。 */

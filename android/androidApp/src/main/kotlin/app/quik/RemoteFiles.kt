@@ -18,7 +18,7 @@ class RemoteFiles(
     context: Context,
     private val api: () -> JottossApi?,
 ) {
-    private val dir = File(context.cacheDir, "attachments")
+    private val dir = File(context.cacheDir, FOLDER)
     private val lock = Mutex()
 
     /** The file to show: the one kept on the device, or a copy fetched from the server. Null when neither is there. */
@@ -46,5 +46,10 @@ class RemoteFiles(
                 null
             }
         }
+    }
+
+    companion object {
+        /** The folder in the cache that holds the files of attachments by their id. */
+        const val FOLDER = "attachments"
     }
 }

@@ -113,6 +113,12 @@ object OutboxKind {
 
     /** A memo of the version 2 app, sent once with the old sync so that nothing written before the update is lost. */
     const val LEGACY_PUSH = "LEGACY_PUSH"
+
+    /**
+     * A deletion made in the version 2 app, sent once with the old sync. The old sync takes a deletion of a memo that
+     * the device had sent on, which the memo API refuses. [OutboxEntity.createdAt] holds when the memo was deleted.
+     */
+    const val LEGACY_DELETE = "LEGACY_DELETE"
 }
 
 /** Names in the sync_meta table. */

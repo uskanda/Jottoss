@@ -68,7 +68,7 @@ val MIGRATION_2_3 =
             )
             connection.execSQL(
                 "INSERT INTO outbox (kind, targetId, payload, createdAt) " +
-                    "SELECT '${OutboxKind.DELETE_MEMO}', memoId, '', deletedAt FROM tombstone ORDER BY deletedAt",
+                    "SELECT '${OutboxKind.LEGACY_DELETE}', memoId, '', deletedAt FROM tombstone ORDER BY deletedAt",
             )
 
             connection.execSQL(

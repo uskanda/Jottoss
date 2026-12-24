@@ -44,6 +44,13 @@ class ReplicatorTest {
             override fun remove(path: String) {
                 disk.remove(path)
             }
+
+            override fun release(
+                path: String,
+                attachmentId: String,
+            ) {
+                disk.remove(path)
+            }
         }
     private var now = 1_000L
     private var nextId = 0
@@ -90,6 +97,81 @@ class ReplicatorTest {
                     .single()
                     .remote,
             )
+        }
+
+    @Test
+    fun aSentFileMovesToTheCacheAndAFileTooLargeStaysOnTheDevice() =
+        runBlocking {
+            disk["/files/a.png"] = byteArrayOf(1)
+            disk["/files/big.mp4"] = byteArrayOf(2)
+            val small = memos.capture("", EntryPoint.SHARE, null, listOf(StoredFile("/files/a.png", "image/png", "a.png", 1)))
+            val big =
+                memos.capture(
+                    "",
+                    EntryPoint.SHARE,
+                    null,
+                    listOf(StoredFile("/files/big.mp4", "video/mp4", "big.mp4", Replicator.MAX_ATTACHMENT_BYTES + 1)),
+                )
+
+            assertEquals(FlushOutcome.Done, replicator.flush())
+
+            // The memo API takes no file it does not get, so a memo of only a large file goes by the old sync.
+            assertFalse(
+                server.memos
+                    .getValue(big)
+                    .attachments
+                    .single()
+                    .stored,
+            )
+            assertTrue("/files/big.mp4" in disk)
+            val sent =
+                db
+                    .memoDao()
+                    .getMemo(small)!!
+                    .attachments
+                    .single()
+            assertNull(sent.path)
+            assertFalse("/files/a.png" in disk)
+            assertTrue(outbox().isEmpty())
+        }
+
+    @Test
+    fun aRefusedTaskChangeDoesNotHoldBackTheList() =
+        runBlocking {
+            server.task("t1", "牛乳")
+            replicator.pull()
+            server.refused += "patchTask"
+            today.complete("t1")
+            replicator.flush()
+            server.refused.clear()
+
+            server.task("t2", "パン")
+            replicator.refresh()
+
+            assertTrue(outbox().single().failed)
+            assertEquals(
+                setOf("t1", "t2"),
+                today.state
+                    .first()
+                    .tasks
+                    .map { it.id }
+                    .toSet(),
+            )
+        }
+
+    @Test
+    fun aRefusedMemoToTaskHoldsBackChangesToTheNewTask() =
+        runBlocking {
+            server.memo("m1", "牛乳を買う")
+            replicator.pull()
+            server.refused += "memoToTask"
+            val taskId = memos.toTask("m1")!!
+            today.complete(taskId)
+
+            replicator.flush()
+
+            assertFalse("patchTask" in server.calls)
+            assertEquals(listOf(OutboxKind.MEMO_TO_TASK, OutboxKind.PATCH_TASK), outbox().map { it.kind })
         }
 
     @Test

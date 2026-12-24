@@ -68,6 +68,8 @@ export type MemoDelivery = {
   status: DeliveryStatus;
   lastError: string | null;
   sentAt: number | null;
+  /** 送った側。サーバーの送信待ちはメモを止めない。 */
+  origin?: "DEVICE" | "SERVER";
 };
 
 export type Memo = {

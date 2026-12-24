@@ -15,7 +15,7 @@ it("端末が送ったメモは Web アプリの一覧に出て、送信の状�
   ]);
   expect(ids(await q.inbox())).toEqual(["m2"]);
   const archived = (await q.archive()).body.memos[0];
-  expect(archived.deliveries).toEqual([delivery("d1", "SENT", { sentAt: 5000 })]);
+  expect(archived.deliveries).toEqual([{ ...delivery("d1", "SENT", { sentAt: 5000 }), origin: "DEVICE" }]);
 });
 
 it("番号より後に変わったメモだけを返す", async () => {
@@ -53,7 +53,7 @@ it("本文で負けても、送信の状態と評価済みの印は端末の内�
     deviceMemo("w1", { body: "古い本文", updatedAt: 1, entryPoint: "WEB", deliveries: [delivery("d1", "PENDING")] }),
   ]);
   expect(reply.body.changes[0]).toMatchObject({ body: "Webで直した", evaluated: true });
-  expect(reply.body.changes[0].deliveries).toEqual([delivery("d1", "PENDING")]);
+  expect(reply.body.changes[0].deliveries).toEqual([{ ...delivery("d1", "PENDING"), origin: "DEVICE" }]);
 });
 
 it("端末が削除したメモは、Web アプリから消え、添付も取得できない", async () => {

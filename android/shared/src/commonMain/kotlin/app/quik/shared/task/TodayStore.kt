@@ -2,9 +2,9 @@ package app.quik.shared.task
 
 import app.quik.shared.data.FlushOutcome
 import app.quik.shared.data.Replicator
+import app.quik.shared.data.taskId
 import app.quik.shared.data.toTask
 import app.quik.shared.db.MetaKey
-import app.quik.shared.db.OutboxEntity
 import app.quik.shared.db.OutboxKind
 import app.quik.shared.db.QuikDatabase
 import app.quik.shared.db.TaskEntity
@@ -12,14 +12,11 @@ import app.quik.shared.inbox.Clock
 import app.quik.shared.sync.ApiException
 import app.quik.shared.sync.ApiFailure
 import app.quik.shared.sync.JottossApi
-import app.quik.shared.sync.SyncJson
 import app.quik.shared.sync.TaskMemo
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlin.time.Instant
 
@@ -146,18 +143,6 @@ class TodayStore(
     suspend fun refresh() = replicator.refresh()
 
     private companion object {
-        /** The task a change is about: a memo turned into a task names the task in its payload. */
-        fun OutboxEntity.taskId(): String =
-            if (kind == OutboxKind.MEMO_TO_TASK) {
-                SyncJson
-                    .parseToJsonElement(payload)
-                    .jsonObject["taskId"]
-                    ?.jsonPrimitive
-                    ?.content ?: targetId
-            } else {
-                targetId
-            }
-
         const val ACTIVE = "active"
         const val DONE = "done"
     }

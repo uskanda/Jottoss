@@ -42,6 +42,7 @@ type DeliveryRow = {
   status: DeliveryStatus;
   last_error: string | null;
   sent_at: number | null;
+  origin: "DEVICE" | "SERVER";
 };
 
 /** メモの表と、添付の実体の置き場所。 */
@@ -59,9 +60,12 @@ export function isSupportedMimeType(mimeType: string): boolean {
   return mimeType.startsWith("image/") || mimeType === "application/pdf" || mimeType === "video/mp4";
 }
 
-/** 送信待ちか送信済みの送信を持つメモは、Web からも Claude からも編集も削除もできない。 */
+/**
+ * 送信済みか、端末の送信待ちを持つメモは、どこからも編集も削除もできない。
+ * サーバーの送信待ちは、送るときにメモを読むので、メモを止めない。
+ */
 export function isLocked(memo: MemoDto): boolean {
-  return memo.deliveries.some((d) => d.status === "PENDING" || d.status === "SENT");
+  return memo.deliveries.some((d) => d.status === "SENT" || (d.status === "PENDING" && d.origin !== "SERVER"));
 }
 
 // --- 読み出し ---
@@ -98,7 +102,14 @@ async function selectMemos(db: D1Database, where: string, order: string, args: V
       .map((a) => ({ id: a.id, mimeType: a.mime_type, fileName: a.file_name, sizeBytes: a.size_bytes, stored: a.stored === 1 })),
     deliveries: deliveryRows
       .filter((d) => d.memo_id === row.id)
-      .map((d) => ({ id: d.id, destinationName: d.destination_name, status: d.status, lastError: d.last_error, sentAt: d.sent_at })),
+      .map((d) => ({
+        id: d.id,
+        destinationName: d.destination_name,
+        status: d.status,
+        lastError: d.last_error,
+        sentAt: d.sent_at,
+        origin: d.origin,
+      })),
     tags: tagRows.filter((t) => t.memo_id === row.id).map((t) => t.name),
   }));
 }
@@ -149,7 +160,8 @@ export async function getMemo(db: D1Database, id: string): Promise<MemoDto | nul
 }
 
 /** `cursor` より後に変わったメモ。削除の印も含む。 */
-export const changesSince = (db: D1Database, cursor: number) => selectMemos(db, "rev > ?", "rev", [cursor]);
+export const changesSince = (db: D1Database, cursor: number, upTo = Number.MAX_SAFE_INTEGER) =>
+  selectMemos(db, "rev > ? AND rev <= ?", "rev", [cursor, upTo]);
 
 export async function currentRev(db: D1Database): Promise<number> {
   return (await db.prepare("SELECT value FROM memo_counter WHERE name = 'rev'").first<number>("value")) ?? 0;
@@ -214,8 +226,11 @@ export async function applyDeviceChange({ db, files }: Stores, change: MemoDto):
     }
   }
 
-  // 端末の送信の写しは、常に届いた内容にする。サーバーの転送（origin = 'SERVER'）の行は端末が知らないので残す。
-  statements.push(db.prepare("DELETE FROM memo_delivery WHERE memo_id = ? AND origin = 'DEVICE'").bind(change.id));
+  // 端末の送信の写しは、届いた内容にする。サーバーの転送（origin = 'SERVER'）の行は端末が知らないので残す。
+  // 送信を持たない今の端末が前の版のメモを送り直したときは、前の版が送った記録を消さない。
+  if (change.deliveries.length > 0) {
+    statements.push(db.prepare("DELETE FROM memo_delivery WHERE memo_id = ? AND origin = 'DEVICE'").bind(change.id));
+  }
   for (const d of change.deliveries) {
     statements.push(
       db

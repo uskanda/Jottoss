@@ -78,6 +78,14 @@ class AppContainer(
             override fun read(path: String): ByteArray? = File(path).takeIf { it.exists() }?.readBytes()
 
             override fun remove(path: String) = attachments.remove(path)
+
+            override fun release(
+                path: String,
+                attachmentId: String,
+            ) {
+                val cache = File(appContext.cacheDir, RemoteFiles.FOLDER).apply { mkdirs() }
+                File(path).renameTo(File(cache, attachmentId))
+            }
         }
 
     val replicator by lazy { Replicator(db, files, { System.currentTimeMillis() }, api) }

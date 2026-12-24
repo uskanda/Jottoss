@@ -219,6 +219,7 @@ private fun OutboxEntity.label(): String =
         OutboxKind.CREATE_TASK -> "ToDoの追加"
         OutboxKind.PATCH_TASK -> "ToDoの変更"
         OutboxKind.LEGACY_PUSH -> "以前の版のメモの送信"
+        OutboxKind.LEGACY_DELETE -> "以前の版で削除したメモ"
         else -> kind
     }
 

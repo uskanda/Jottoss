@@ -129,13 +129,46 @@ it("古い端末の同期は、サーバーの転送の記録を消さない", a
   const { forwarder } = fakeForwarder(HOOK);
   const jt = memoApp("2026-12-25T01:00:00Z", { forwarder });
   await turnOn(jt);
-  await jt.sync(0, [deviceMemo("m1", { body: "牛乳を買う", updatedAt: 1000 })]);
+  const at = jt.nowMs();
+  await jt.sync(0, [deviceMemo("m1", { body: "牛乳を買う", createdAt: at, updatedAt: at })]);
   await jt.settle();
   expect((await jt.call("GET", "/api/memos/m1")).body.memo.deliveries).toMatchObject([{ destinationName: "todo", status: "SENT" }]);
 
-  await jt.sync(0, [deviceMemo("m1", { body: "牛乳を買う", updatedAt: 2000, deliveries: [] })]);
+  await jt.sync(0, [deviceMemo("m1", { body: "牛乳を買う", createdAt: at, updatedAt: at + 1, deliveries: [] })]);
   await jt.settle();
   expect((await jt.call("GET", "/api/memos/m1")).body.memo.deliveries).toMatchObject([{ destinationName: "todo", status: "SENT" }]);
+});
+
+it("更新した端末が前の版のメモを送り直しても、前に送ったメモを送り直さず、端末の送信の記録も残す", async () => {
+  const { forwarder, sent } = fakeForwarder(HOOK);
+  const jt = memoApp("2026-12-25T01:00:00Z", { forwarder });
+  const delivery = { id: "d1", destinationName: "ノート", status: "SENT", lastError: null, sentAt: 900 };
+  await jt.sync(0, [deviceMemo("m1", { body: "牛乳を買う", deliveries: [delivery] })]);
+  await turnOn(jt);
+
+  // 今の端末は送信を持たないので、送信の無いメモとして送り直す。
+  await jt.sync(0, [deviceMemo("m1", { body: "牛乳を買う 2本", updatedAt: 2000 })]);
+  await jt.sync(0, [deviceMemo("m2", { body: "パンを買う", updatedAt: 2000 })]);
+  await jt.settle();
+
+  expect(sent).toEqual([]);
+  expect((await jt.call("GET", "/api/memos/m1")).body.memo.deliveries).toMatchObject([{ destinationName: "ノート", status: "SENT" }]);
+});
+
+it("サーバーの送信待ちはメモを止めず、送るときのメモを送る", async () => {
+  const { forwarder, sent } = fakeForwarder(HOOK, () => 500);
+  const jt = memoApp("2026-12-25T01:00:00Z", { forwarder });
+  await turnOn(jt);
+  await jt.record("m1", "牛乳を買う");
+  await jt.settle();
+  expect((await jt.call("GET", "/api/memos/m1")).body.memo.deliveries).toMatchObject([{ status: "PENDING", origin: "SERVER" }]);
+
+  expect((await jt.edit("m1", "牛乳を2本買う")).status).toBe(200);
+  await jt.settle();
+  jt.advanceSeconds(5 * 60);
+  await jt.edit("m1", "牛乳を3本買う");
+  await jt.settle();
+  expect(sent.at(-1)!.body).toMatchObject({ content: "牛乳を3本買う" });
 });
 
 it("設定が無ければ何もしない", async () => {

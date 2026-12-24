@@ -63,8 +63,9 @@ interface MemoDao {
     @Query("SELECT * FROM attachment WHERE memoId = :memoId")
     suspend fun attachments(memoId: String): List<AttachmentEntity>
 
-    @Query("UPDATE attachment SET remote = 1 WHERE id = :id")
-    suspend fun markAttachmentRemote(id: String)
+    /** The server has the file now; the device copy moved to the cache, which the system may clear. */
+    @Query("UPDATE attachment SET remote = 1, path = NULL WHERE id = :id")
+    suspend fun markAttachmentUploaded(id: String)
 
     @Query("DELETE FROM attachment WHERE id = :id")
     suspend fun deleteAttachment(id: String)
@@ -128,6 +129,13 @@ interface OutboxDao {
 
     @Query("SELECT DISTINCT targetId FROM outbox")
     suspend fun targets(): List<String>
+
+    /** Points the changes waiting for one item at another, when the server answered with its own id. */
+    @Query("UPDATE outbox SET targetId = :to WHERE targetId = :from")
+    suspend fun retarget(
+        from: String,
+        to: String,
+    )
 
     @Query("SELECT DISTINCT targetId FROM outbox")
     fun observeTargets(): Flow<List<String>>
