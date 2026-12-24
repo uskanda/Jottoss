@@ -11,6 +11,7 @@ import app.quik.shared.data.MemoStore
 import app.quik.shared.data.Replicator
 import app.quik.shared.db.DatabaseFactory
 import app.quik.shared.db.QuikDatabase
+import app.quik.shared.library.LibraryStore
 import app.quik.shared.security.KeystoreCipher
 import app.quik.shared.sync.BlobFile
 import app.quik.shared.sync.HttpJottossApi
@@ -110,6 +111,7 @@ class AppContainer(
     }
     val today by lazy { TodayStore(db, replicator, api, { System.currentTimeMillis() }, newTaskId, ::send) }
     val search by lazy { SearchStore(api, db) }
+    val library by lazy { LibraryStore { httpApi.takeIf { serverSettings.load() != null } } }
 
     val connectivity by lazy { Connectivity(appContext, scope) }
 }

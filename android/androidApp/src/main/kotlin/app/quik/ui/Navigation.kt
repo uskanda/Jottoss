@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,8 +24,6 @@ import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -34,6 +33,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -41,7 +41,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.Saver
@@ -72,7 +71,7 @@ sealed interface Screen {
         CAPTURE("記録", R.drawable.ic_write),
         INBOX("メモ", R.drawable.ic_inbox),
         TODAY("今やる", R.drawable.ic_todo),
-        SEARCH("探す", R.drawable.ic_search),
+        LIBRARY("ライブラリ", R.drawable.ic_library),
     }
 
     data class MemoDetail(
@@ -88,7 +87,8 @@ sealed interface Screen {
         val task: Task,
     ) : Screen
 
-    data object Archive : Screen
+    /** Opened from the search field at the top of メモ and 今やる. */
+    data object Search : Screen
 
     data object Settings : Screen
 }
@@ -126,7 +126,10 @@ class Navigator(
                         .last()
                         .name
                 },
-                restore = { name -> Navigator().apply { select(Screen.Tab.valueOf(name)) } },
+                // A tab of an older version, such as 探す, opens 記録.
+                restore = { name ->
+                    Navigator().apply { select(Screen.Tab.entries.firstOrNull { it.name == name } ?: Screen.Tab.CAPTURE) }
+                },
             )
     }
 }
@@ -157,13 +160,14 @@ fun AppRoot(nav: Navigator) {
                                 Screen.Tab.CAPTURE -> CaptureScreen(nav)
                                 Screen.Tab.INBOX -> InboxScreen(nav)
                                 Screen.Tab.TODAY -> TodayScreen(nav)
-                                Screen.Tab.SEARCH -> SearchScreen(nav)
+                                Screen.Tab.LIBRARY -> LibraryScreen(nav)
                             }
                         }
                     is Screen.MemoDetail -> MemoDetailScreen(screen.id, nav)
                     is Screen.FoundMemo -> FoundMemoScreen(screen.memo, nav)
                     is Screen.TaskDetail -> TaskDetailScreen(screen.task, nav)
-                    Screen.Archive -> ArchiveScreen(nav)
+                    // The word and the kind are still there after a look at a result.
+                    Screen.Search -> tabs.SaveableStateProvider("SEARCH") { SearchScreen(nav) }
                     Screen.Settings -> SettingsScreen(nav)
                 }
                 SnackbarHost(host, modifier = Modifier.align(Alignment.BottomCenter))
@@ -225,7 +229,7 @@ private fun FailedBadge(failed: Int) {
     ) { Text("$failed") }
 }
 
-/** The frame of a tab: its name, what belongs to it, and the menu for everything that is not everyday work. */
+/** The frame of a tab: its name, what belongs to it, and the way to 設定, which is not everyday work. */
 @Composable
 fun TabScreen(
     tab: Screen.Tab,
@@ -244,7 +248,9 @@ fun TabScreen(
                 modifier = Modifier.weight(1f).semantics { heading() },
             )
             actions()
-            AppMenu(nav)
+            IconButton(onClick = { nav.go(Screen.Settings) }) {
+                Icon(painterResource(R.drawable.ic_settings), contentDescription = "設定")
+            }
         }
         Column(
             modifier = Modifier.fillMaxSize().padding(horizontal = Tokens.spacingMd),
@@ -254,20 +260,23 @@ fun TabScreen(
     }
 }
 
+/** Looks like a text field and opens 探す, which searches memos and tasks in every state (docs/android.md, "探す"). */
 @Composable
-private fun AppMenu(nav: Navigator) {
-    var open by remember { mutableStateOf(false) }
-    Box {
-        IconButton(onClick = { open = true }) { Icon(painterResource(R.drawable.ic_menu), contentDescription = "メニュー") }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            listOf(
-                "設定" to Screen.Settings,
-            ).forEach { (label, screen) ->
-                DropdownMenuItem(text = { Text(label, style = MaterialTheme.typography.bodyMedium) }, onClick = {
-                    open = false
-                    nav.go(screen)
-                })
-            }
+fun SearchField(nav: Navigator) {
+    Surface(
+        onClick = { nav.go(Screen.Search) },
+        shape = MaterialTheme.shapes.medium,
+        border = BorderStroke(Dp.Hairline, MaterialTheme.colorScheme.outline),
+        color = MaterialTheme.colorScheme.surface,
+        modifier = Modifier.fillMaxWidth().heightIn(min = Tokens.minTouch).semantics { contentDescription = "メモとToDoを探す" },
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = Tokens.spacingMd, vertical = Tokens.spacingSm),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Tokens.spacingSm),
+        ) {
+            Icon(painterResource(R.drawable.ic_search), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("メモとToDoを探す", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

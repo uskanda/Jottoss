@@ -30,6 +30,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
@@ -62,7 +64,10 @@ private enum class HitKind(
         }
 }
 
-/** One word over memos and tasks in every state, on the server; offline, on the copy on the device (docs/android.md, "探す"). */
+/**
+ * One word over memos and tasks in every state, on the server; offline, on the copy on the device (docs/android.md,
+ * "探す"). It opens from the search field of メモ and 今やる, with the keyboard up.
+ */
 @Composable
 fun SearchScreen(nav: Navigator) {
     val container = LocalContext.current.container
@@ -73,6 +78,8 @@ fun SearchScreen(nav: Navigator) {
     var text by rememberSaveable { mutableStateOf("") }
     var kind by rememberSaveable { mutableStateOf(HitKind.ALL) }
     var retries by remember { mutableIntStateOf(0) }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { if (text.isEmpty()) focus.requestFocus() }
 
     // Also runs on coming back from a result, so what was changed there shows.
     LaunchedEffect(text, online, retries) {
@@ -80,11 +87,11 @@ fun SearchScreen(nav: Navigator) {
         container.search.search(text)
     }
 
-    TabScreen(Screen.Tab.SEARCH, nav) {
+    SubScreen("探す", nav::back) {
         OutlinedTextField(
             value = text,
             onValueChange = { text = it },
-            modifier = Modifier.fillMaxWidth().semantics { contentDescription = "メモとToDoを探す" },
+            modifier = Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = "メモとToDoを探す" },
             placeholder = { Text("メモとToDoの言葉") },
             leadingIcon = { Icon(painterResource(R.drawable.ic_search), contentDescription = null) },
             singleLine = true,
@@ -99,7 +106,7 @@ fun SearchScreen(nav: Navigator) {
         if (failure?.failure == ApiFailure.NOT_CONFIGURED) {
             Text("探す先はJottossのサーバーです。サーバーを設定すると、ここで探せます。", style = MaterialTheme.typography.bodyMedium)
             Button(onClick = { nav.go(Screen.Settings) }) { Text("サーバーを設定する") }
-            return@TabScreen
+            return@SubScreen
         }
         if (failure != null) {
             ServerNotice(
