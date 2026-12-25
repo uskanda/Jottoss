@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -30,6 +31,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -82,7 +84,10 @@ private fun rememberUnsent(container: AppContainer): Set<String> {
     return ids.toSet()
 }
 
-/** The memos not archived, newest first (docs/android.md, "メモ"). The list is the copy on the device. */
+/**
+ * The memos not archived, newest first, or the archived ones (docs/android.md, "メモ"). Both lists are the copy on the
+ * device.
+ */
 @Composable
 fun InboxScreen(nav: Navigator) {
     val context = LocalContext.current
@@ -95,10 +100,14 @@ fun InboxScreen(nav: Navigator) {
         .collectAsState(initial = emptyList())
     val unsent = rememberUnsent(container)
     val status by container.replicator.observeStatus().collectAsState(initial = ReplicationStatus(null, null, false, emptyList()))
+    var archive by rememberSaveable { mutableStateOf(false) }
 
-    TabScreen(Screen.Tab.INBOX, nav, actions = {
-        TextButton(onClick = { nav.go(Screen.Archive) }) { Text("アーカイブ", color = MaterialTheme.colorScheme.onSurfaceVariant) }
-    }) {
+    TabScreen(Screen.Tab.INBOX, nav) {
+        SearchField(nav)
+        Row(horizontalArrangement = Arrangement.spacedBy(Tokens.spacingSm)) {
+            FilterChip(selected = !archive, onClick = { archive = false }, label = { Text("メモ") })
+            FilterChip(selected = archive, onClick = { archive = true }, label = { Text("アーカイブ") })
+        }
         UnsentNotice(
             status.offline,
             status.pending.size - status.failed.size,
@@ -107,6 +116,10 @@ fun InboxScreen(nav: Navigator) {
             status.lastPullAt,
             onRetry = container::refresh,
         )
+        if (archive) {
+            ArchiveList(nav)
+            return@TabScreen
+        }
         Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Tokens.spacingSm)) {
             if (memos.isEmpty()) Text("メモはありません。", color = MaterialTheme.colorScheme.onSurfaceVariant)
             memos.forEach { item ->
@@ -389,28 +402,24 @@ fun MemoDetailScreen(
     }
 }
 
+/** The archived memos and the memos made into tasks, newest first. */
 @Composable
-fun ArchiveScreen(
-    nav: Navigator,
-    modifier: Modifier = Modifier,
-) {
+private fun ArchiveList(nav: Navigator) {
     val context = LocalContext.current
     val memos by context.container.db
         .memoDao()
         .observeArchive()
         .collectAsState(initial = emptyList())
-    SubScreen("アーカイブ", nav::back, modifier) {
-        Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Tokens.spacingSm)) {
-            if (memos.isEmpty()) Text("アーカイブしたメモや、ToDoにしたメモはまだありません。", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            memos.forEach { item ->
-                Card(onClick = { nav.go(Screen.MemoDetail(item.memo.id)) }) {
-                    Text(item.title(), style = MaterialTheme.typography.bodyMedium, maxLines = 2)
-                    Text(
-                        formatTime(item.memo.archivedAt ?: item.memo.createdAt),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+    Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Tokens.spacingSm)) {
+        if (memos.isEmpty()) Text("アーカイブしたメモや、ToDoにしたメモはまだありません。", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        memos.forEach { item ->
+            Card(onClick = { nav.go(Screen.MemoDetail(item.memo.id)) }) {
+                Text(item.title(), style = MaterialTheme.typography.bodyMedium, maxLines = 2)
+                Text(
+                    formatTime(item.memo.archivedAt ?: item.memo.createdAt),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     }

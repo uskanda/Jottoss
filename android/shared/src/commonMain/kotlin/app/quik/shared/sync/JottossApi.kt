@@ -1,5 +1,9 @@
 package app.quik.shared.sync
 
+import app.quik.shared.library.BookmarkPage
+import app.quik.shared.library.LibraryApi
+import app.quik.shared.library.LibraryKind
+import app.quik.shared.library.MediaPage
 import app.quik.shared.task.SearchAnswer
 import app.quik.shared.task.Task
 import app.quik.shared.task.TaskList
@@ -150,7 +154,8 @@ interface JottossApi {
 class HttpJottossApi(
     private val client: HttpClient,
     private val settings: () -> SyncSettings?,
-) : JottossApi {
+) : JottossApi,
+    LibraryApi {
     override suspend fun pull(cursor: Long): SyncResponse =
         call(SyncResponse.serializer(), HttpMethod.Post, "/api/sync", syncBody(SyncRequest(cursor, emptyList())), LONG_TIMEOUT_MILLIS)
 
@@ -280,6 +285,29 @@ class HttpJottossApi(
     override suspend fun search(query: String): SearchAnswer =
         call(SearchAnswer.serializer(), HttpMethod.Get, "/api/search", query = mapOf("q" to query))
 
+    override suspend fun media(
+        query: String?,
+        cursor: String?,
+    ): MediaPage = call(MediaPage.serializer(), HttpMethod.Get, "/api/media", query = listQuery(query, cursor))
+
+    override suspend fun bookmarks(
+        query: String?,
+        cursor: String?,
+    ): BookmarkPage = call(BookmarkPage.serializer(), HttpMethod.Get, "/api/bookmarks", query = listQuery(query, cursor))
+
+    override suspend fun thumbnail(
+        kind: LibraryKind,
+        id: String,
+    ): ByteArray = send(HttpMethod.Get, "/api${kind.path}/${id.encodeURLPathPart()}/thumbnail", null, TIMEOUT_MILLIS).second
+
+    private fun listQuery(
+        query: String?,
+        cursor: String?,
+    ) = buildMap {
+        if (query != null) put("q", query)
+        if (cursor != null) put("cursor", cursor)
+    }
+
     private fun syncBody(request: SyncRequest) =
         ByteArrayContent(SyncJson.encodeToString(SyncRequest.serializer(), request).encodeToByteArray(), ContentType.Application.Json)
 
@@ -313,7 +341,7 @@ class HttpJottossApi(
         timeoutMillis: Long,
         query: Map<String, String> = emptyMap(),
     ): Pair<Int, ByteArray> {
-        val server = settings() ?: throw ApiException(ApiFailure.NOT_CONFIGURED, "サーバーを設定していません。メニューの「設定」で設定してください。")
+        val server = settings() ?: throw ApiException(ApiFailure.NOT_CONFIGURED, "サーバーを設定していません。右上の設定（歯車）で設定してください。")
         val (code, bytes) =
             try {
                 val response =
@@ -339,7 +367,7 @@ class HttpJottossApi(
         text: String,
     ): ApiException {
         if (code in 300..399 || code == 401 || code == 403) {
-            return ApiException(ApiFailure.AUTH, "認証で拒否されました（HTTP $code）。メニューの「設定」でClient IDとClient Secretを確かめてください。", code)
+            return ApiException(ApiFailure.AUTH, "認証で拒否されました（HTTP $code）。右上の設定（歯車）でClient IDとClient Secretを確かめてください。", code)
         }
         val reason =
             runCatching { (SyncJson.parseToJsonElement(text) as? JsonObject)?.get("error") as? JsonPrimitive }

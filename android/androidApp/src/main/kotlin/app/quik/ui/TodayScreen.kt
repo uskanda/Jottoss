@@ -97,6 +97,7 @@ fun TodayScreen(nav: Navigator) {
             return@TabScreen
         }
         val rows = rememberLazyListState()
+        SearchField(nav)
         AddTask(onAdded = { rows.animateScrollToItem(0) })
         UnsentNotice(state.offline, state.waiting, state.refused, state.failure, state.readAt, onRetry = container::refresh)
         if (state.reviewPending) {
@@ -145,7 +146,7 @@ fun UnsentNotice(
             if (offline) add("通信できません。" + (readAt?.let { "${formatTime(it)}の内容を出しています。" } ?: ""))
             if (waiting > 0) add("まだ送っていない変更が${waiting}件あります。つながったら送ります。")
             // A refused change is not sent again by itself, so the notice says where it is settled.
-            if (refused > 0) add("サーバーが受け付けなかった変更が${refused}件あります。メニューの設定で、送り直すか取り消してください。")
+            if (refused > 0) add("サーバーが受け付けなかった変更が${refused}件あります。右上の設定（歯車）で、送り直すか取り消してください。")
             if (!offline && failure != null) add(failure)
         }
     Card(onClick = null) {
