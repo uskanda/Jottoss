@@ -28,12 +28,10 @@ import app.quik.AppContainer
 import app.quik.container
 import app.quik.shared.data.FlushOutcome
 import app.quik.shared.data.ReplicationStatus
-import app.quik.shared.db.OutboxEntity
-import app.quik.shared.db.OutboxKind
 import app.quik.shared.sync.SyncSettings
 import kotlinx.coroutines.launch
 
-/** The settings: the server, and the changes that wait for it (docs/android.md, "設定"). */
+/** The settings: the server, and how many changes wait for it (docs/android.md, "設定"). */
 @Composable
 fun SettingsScreen(
     nav: Navigator,
@@ -42,12 +40,12 @@ fun SettingsScreen(
     SubScreen("設定", nav::back, modifier) {
         Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Tokens.spacingSm)) {
             ServerSection()
-            PendingSection()
+            PendingSummary(nav)
         }
     }
 }
 
-private fun FlushOutcome.message(): String? =
+internal fun FlushOutcome.message(): String? =
     when (this) {
         FlushOutcome.Done -> null
         FlushOutcome.NotConfigured -> "サーバーが設定されていません。"
@@ -208,75 +206,23 @@ private suspend fun forgetServer(container: AppContainer) {
     container.search.forget()
 }
 
-private fun OutboxEntity.label(): String =
-    when (kind) {
-        OutboxKind.CREATE_MEMO -> "メモの記録"
-        OutboxKind.EDIT_MEMO -> "メモの本文の変更"
-        OutboxKind.ARCHIVE_MEMO -> "メモのアーカイブ"
-        OutboxKind.DELETE_MEMO -> "メモの削除"
-        OutboxKind.REMOVE_ATTACHMENT -> "添付を外す"
-        OutboxKind.MEMO_TO_TASK -> "メモをToDoにする"
-        OutboxKind.CREATE_TASK -> "ToDoの追加"
-        OutboxKind.PATCH_TASK -> "ToDoの変更"
-        OutboxKind.LEGACY_PUSH -> "以前の版のメモの送信"
-        OutboxKind.LEGACY_DELETE -> "以前の版で削除したメモ"
-        else -> kind
-    }
-
-/** The changes that have not reached the server. Refused ones wait here for the user. */
+/** What waits for the server. The refused changes are settled in their own screen, which the band in the lists opens too. */
 @Composable
-private fun PendingSection() {
+private fun PendingSummary(nav: Navigator) {
     val container = LocalContext.current.container
-    val scope = rememberCoroutineScope()
     val status by container.replicator.observeStatus().collectAsState(initial = ReplicationStatus(null, null, false, emptyList()))
-    var discarding by remember { mutableStateOf<OutboxEntity?>(null) }
-    var error by remember { mutableStateOf<String?>(null) }
-
     Text("まだ送っていない変更", style = MaterialTheme.typography.labelLarge)
-    if (status.pending.isEmpty()) {
+    val waiting = status.pending.count { !it.failed }
+    val refused = status.failed.size
+    if (waiting == 0 && refused == 0) {
         Text("ありません。", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         return
     }
-    val waiting = status.pending.count { !it.failed }
     if (waiting > 0) {
         Text(
             "${waiting}件が送信を待っています。通信できるようになり、アプリを開いたときに送ります。",
             style = MaterialTheme.typography.bodyMedium,
         )
     }
-    status.failed.forEach { entry ->
-        Card(onClick = null) {
-            Text("${entry.label()}（${formatTime(entry.createdAt)}）", style = MaterialTheme.typography.bodyMedium)
-            Text(
-                entry.lastError ?: "サーバーが受け付けませんでした。",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.error,
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(Tokens.spacingSm)) {
-                TextButton(onClick = { scope.launch { error = container.replicator.retry(entry.seq).message() } }) { Text("もう一度送る") }
-                TextButton(onClick = { discarding = entry }) { Text("取り消す") }
-            }
-        }
-    }
-    error?.let { ErrorBanner(it) }
-
-    discarding?.let { entry ->
-        AlertDialog(
-            onDismissRequest = { discarding = null },
-            title = { Text("この変更を取り消しますか") },
-            text = {
-                Text(
-                    "「${entry.label()}」を送らずに捨て、端末の内容をサーバーの内容に戻します。" +
-                        "サーバーに届いていないメモは、端末からも消えます。",
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    discarding = null
-                    scope.launch { error = container.replicator.discard(entry.seq).message() }
-                }) { Text("取り消す", color = MaterialTheme.colorScheme.error) }
-            },
-            dismissButton = { TextButton(onClick = { discarding = null }) { Text("やめる") } },
-        )
-    }
+    if (refused > 0) TextButton(onClick = { nav.go(Screen.Unsent) }) { Text("送れなかった変更（${refused}件）を開く") }
 }

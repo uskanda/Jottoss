@@ -1,6 +1,5 @@
 package app.quik.ui
 
-import android.text.format.DateFormat
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -53,6 +52,7 @@ import app.quik.shared.db.MemoWithDetails
 import app.quik.shared.db.tagList
 import app.quik.shared.model.EntryPoint
 import app.quik.shared.model.label
+import app.quik.shared.text.shortTime
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.launch
 import java.io.File
@@ -68,11 +68,8 @@ private fun MemoWithDetails.title(): String =
         ?.ifBlank { null }
         ?: if (attachments.isNotEmpty()) "添付 ${attachments.size}件" else "（空のメモ）"
 
-@Composable
-internal fun formatTime(millis: Long): String {
-    val context = LocalContext.current
-    return DateFormat.getMediumDateFormat(context).format(millis) + " " + DateFormat.getTimeFormat(context).format(millis)
-}
+/** A time in the short Japanese form of the lists: 「今日 9:41」「昨日 21:05」「12/24」. */
+internal fun formatTime(millis: Long): String = shortTime(millis)
 
 /** The ids of memos and tasks with changes the server has not taken yet. */
 @Composable
@@ -82,6 +79,13 @@ private fun rememberUnsent(container: AppContainer): Set<String> {
         .observeTargets()
         .collectAsState(initial = emptyList())
     return ids.toSet()
+}
+
+/** The ids of memos whose change the server refused; they wait in 送れなかった変更. */
+@Composable
+private fun rememberRefused(container: AppContainer): Set<String> {
+    val status by container.replicator.observeStatus().collectAsState(initial = ReplicationStatus(null, null, false, emptyList()))
+    return status.failed.map { it.targetId }.toSet()
 }
 
 /**
@@ -99,6 +103,7 @@ fun InboxScreen(nav: Navigator) {
         .observeInbox()
         .collectAsState(initial = emptyList())
     val unsent = rememberUnsent(container)
+    val refused = rememberRefused(container)
     val status by container.replicator.observeStatus().collectAsState(initial = ReplicationStatus(null, null, false, emptyList()))
     var archive by rememberSaveable { mutableStateOf(false) }
 
@@ -108,7 +113,8 @@ fun InboxScreen(nav: Navigator) {
             FilterChip(selected = !archive, onClick = { archive = false }, label = { Text("メモ") })
             FilterChip(selected = archive, onClick = { archive = true }, label = { Text("アーカイブ") })
         }
-        UnsentNotice(
+        StatusBand(
+            nav,
             status.offline,
             status.pending.size - status.failed.size,
             status.failed.size,
@@ -138,6 +144,7 @@ fun InboxScreen(nav: Navigator) {
                         InboxCard(
                             item,
                             unsent = item.memo.id in unsent,
+                            refused = item.memo.id in refused,
                             onOpen = { nav.go(Screen.MemoDetail(item.memo.id)) },
                             onConvert = press,
                         )
@@ -159,6 +166,7 @@ fun InboxScreen(nav: Navigator) {
 private fun InboxCard(
     item: MemoWithDetails,
     unsent: Boolean,
+    refused: Boolean,
     onOpen: () -> Unit,
     onConvert: () -> Unit,
 ) {
@@ -167,7 +175,7 @@ private fun InboxCard(
     Card(onClick = onOpen, modifier = Modifier.semantics { customActions = actions }) {
         Text(item.title(), style = MaterialTheme.typography.bodyMedium, maxLines = 2)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.spacingSm)) {
-            if (unsent) StatusChip("未送信")
+            unsentLabel(unsent, refused)?.let { StatusChip(it) }
             item.memo.tags
                 .tagList()
                 .forEach { StatusChip("#$it") }
@@ -296,6 +304,7 @@ fun MemoDetailScreen(
     var titling by remember(id) { mutableStateOf(false) }
     var confirmingDelete by remember(id) { mutableStateOf(false) }
     val unsent = id in rememberUnsent(container)
+    val refused = id in rememberRefused(container)
     val convert: (String?) -> Unit = { title ->
         scope.launch {
             // What was typed but not saved belongs to the task too.
@@ -318,7 +327,7 @@ fun MemoDetailScreen(
         Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Tokens.spacingSm)) {
             val entry = EntryPoint.entries.find { it.name == d.memo.entryPoint }?.label()
             Text(
-                listOfNotNull(formatTime(d.memo.createdAt), entry, "未送信".takeIf { unsent }).joinToString("・"),
+                listOfNotNull(formatTime(d.memo.createdAt), entry, unsentLabel(unsent, refused)).joinToString("・"),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

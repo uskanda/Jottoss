@@ -25,8 +25,10 @@ import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
@@ -48,6 +50,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.quik.R
@@ -57,6 +60,7 @@ import app.quik.shared.task.Task
 import app.quik.shared.task.TaskEdit
 import app.quik.shared.task.TaskStatus
 import app.quik.shared.task.TodayState
+import app.quik.shared.text.shortDate
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import java.time.Instant
@@ -99,7 +103,7 @@ fun TodayScreen(nav: Navigator) {
         val rows = rememberLazyListState()
         SearchField(nav)
         AddTask(onAdded = { rows.animateScrollToItem(0) })
-        UnsentNotice(state.offline, state.waiting, state.refused, state.failure, state.readAt, onRetry = container::refresh)
+        StatusBand(nav, state.offline, state.waiting, state.refused, state.failure, state.readAt, onRetry = container::refresh)
         if (state.reviewPending) {
             Card(onClick = { openWebPage(context, "/review", notices) }) {
                 Text("今週の見直しがあります。", style = MaterialTheme.typography.bodyMedium)
@@ -117,6 +121,7 @@ fun TodayScreen(nav: Navigator) {
                     TaskRow(
                         task = task,
                         unsent = task.id in state.unsent,
+                        refused = task.id in state.refusedTasks,
                         onOpen = { nav.go(Screen.TaskDetail(task)) },
                         onComplete = { container.scope.launch { completeWithUndo(container, notices, task) } },
                         modifier = Modifier.animateItem(),
@@ -128,11 +133,13 @@ fun TodayScreen(nav: Navigator) {
 }
 
 /**
- * Says when changes made here have not reached the server, and why. Quiet while everything is sent: the user need not
- * think about where the data is (docs/android.md, "通信できないとき").
+ * One line above a list that says when changes made here have not reached the server, and why. Quiet while everything
+ * is sent: the user need not think about where the data is (docs/android.md, "通信できないとき"). A refused change comes
+ * first, because nothing sends it again by itself: the band opens the screen where it is settled.
  */
 @Composable
-fun UnsentNotice(
+fun StatusBand(
+    nav: Navigator,
     offline: Boolean,
     waiting: Int,
     refused: Int,
@@ -141,17 +148,46 @@ fun UnsentNotice(
     onRetry: () -> Unit,
 ) {
     if (waiting == 0 && refused == 0 && failure == null) return
-    val lines =
-        buildList {
-            if (offline) add("通信できません。" + (readAt?.let { "${formatTime(it)}の内容を出しています。" } ?: ""))
-            if (waiting > 0) add("まだ送っていない変更が${waiting}件あります。つながったら送ります。")
-            // A refused change is not sent again by itself, so the notice says where it is settled.
-            if (refused > 0) add("サーバーが受け付けなかった変更が${refused}件あります。右上の設定（歯車）で、送り直すか取り消してください。")
-            if (!offline && failure != null) add(failure)
+    val unsent = "未送信 ${waiting}件".takeIf { waiting > 0 }
+    val read = readAt?.let { "${formatTime(it)}の内容" }
+    // A failure while online often names what to do (a rejected token, say), so it is shown whole under the line.
+    val problem = failure?.takeIf { !offline }
+    val (text, action) =
+        when {
+            refused > 0 -> listOfNotNull("送れなかった変更 ${refused}件", "オフライン".takeIf { offline }, unsent) to "開く"
+            // The count matters more than the time of the copy, so it comes first where the line is cut.
+            offline -> listOfNotNull("オフライン", unsent, read) to "再試行"
+            unsent != null -> listOfNotNull(unsent, "つながったら送ります".takeIf { problem == null }) to "再試行"
+            else -> listOf("サーバーと通信できませんでした") to "再試行"
         }
-    Card(onClick = null) {
-        lines.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
-        TextButton(onClick = onRetry) { Text("もう一度試す") }
+    val urgent = refused > 0
+    Surface(
+        onClick = { if (urgent) nav.go(Screen.Unsent) else onRetry() },
+        shape = MaterialTheme.shapes.small,
+        color = if (urgent) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceVariant,
+        contentColor = if (urgent) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.fillMaxWidth().heightIn(min = Tokens.minTouch),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = Tokens.spacingMd),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Tokens.spacingSm),
+        ) {
+            Column(modifier = Modifier.weight(1f).padding(vertical = Tokens.spacingSm)) {
+                Text(
+                    text.joinToString("・"),
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                problem?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+            }
+            Text(
+                action,
+                style = MaterialTheme.typography.labelLarge,
+                color = if (urgent) LocalContentColor.current else MaterialTheme.colorScheme.primary,
+            )
+        }
     }
 }
 
@@ -199,6 +235,7 @@ private fun AddTask(onAdded: suspend () -> Unit) {
 private fun TaskRow(
     task: Task,
     unsent: Boolean,
+    refused: Boolean,
     onOpen: () -> Unit,
     onComplete: () -> Unit,
     modifier: Modifier = Modifier,
@@ -216,7 +253,7 @@ private fun TaskRow(
                 verticalArrangement = Arrangement.Center,
             ) {
                 Text(task.title, style = MaterialTheme.typography.bodyMedium)
-                val meta = listOfNotNull(task.meta().ifEmpty { null }, "未送信".takeIf { unsent }).joinToString("・")
+                val meta = listOfNotNull(task.meta().ifEmpty { null }, unsentLabel(unsent, refused)).joinToString("・")
                 if (meta.isNotEmpty()) {
                     Text(meta, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -230,8 +267,8 @@ private fun TaskRow(
 fun Task.meta(): String =
     listOfNotNull(
         tags.takeIf { it.isNotEmpty() }?.joinToString(" ") { "#$it" },
-        hardDue?.let { "期限 $it" },
-        softTarget?.let { "目安 $it" },
+        hardDue?.let { "期限 ${shortDate(it)}" },
+        softTarget?.let { "目安 ${shortDate(it)}" },
     ).joinToString("・")
 
 @Composable
@@ -396,7 +433,7 @@ private fun DateField(
 ) {
     var picking by remember { mutableStateOf(false) }
     Row(horizontalArrangement = Arrangement.spacedBy(Tokens.spacingSm), verticalAlignment = Alignment.CenterVertically) {
-        OutlinedButton(onClick = { picking = true }) { Text(if (value == null) "${label}を付ける" else "$label $value") }
+        OutlinedButton(onClick = { picking = true }) { Text(if (value == null) "${label}を付ける" else "$label ${shortDate(value)}") }
         if (value != null) TextButton(onClick = { onChange(null) }) { Text("${label}を外す") }
     }
     if (picking) {
@@ -431,3 +468,14 @@ private fun DateField(
         ) { DatePicker(chosen) }
     }
 }
+
+/** What a row says about its changes: a refused one waits for the user, an unsent one only for the network. */
+internal fun unsentLabel(
+    unsent: Boolean,
+    refused: Boolean,
+): String? =
+    when {
+        refused -> "送れなかった"
+        unsent -> "未送信"
+        else -> null
+    }
