@@ -91,6 +91,9 @@ sealed interface Screen {
     data object Search : Screen
 
     data object Settings : Screen
+
+    /** The changes the server refused, opened from the band above the lists and from 設定. */
+    data object Unsent : Screen
 }
 
 class Navigator(
@@ -169,6 +172,7 @@ fun AppRoot(nav: Navigator) {
                     // The word and the kind are still there after a look at a result.
                     Screen.Search -> tabs.SaveableStateProvider("SEARCH") { SearchScreen(nav) }
                     Screen.Settings -> SettingsScreen(nav)
+                    Screen.Unsent -> UnsentScreen(nav)
                 }
                 SnackbarHost(host, modifier = Modifier.align(Alignment.BottomCenter))
             }
@@ -219,7 +223,7 @@ private fun TabBar(
     }
 }
 
-/** How many changes the server refused: they wait in 設定 for the user to send again or drop. */
+/** How many changes the server refused: they wait in 送れなかった変更, which the band on メモ opens. */
 @Composable
 private fun FailedBadge(failed: Int) {
     Badge(
