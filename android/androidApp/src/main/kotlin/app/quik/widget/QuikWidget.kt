@@ -6,7 +6,6 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
-import android.widget.Toast
 import androidx.annotation.ColorRes
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -59,9 +58,13 @@ import app.quik.R
 import app.quik.capture.QuickInputActivity
 import app.quik.capture.QuickTaskActivity
 import app.quik.capture.RecentImages
+import app.quik.capture.message
+import app.quik.capture.sendAndWait
+import app.quik.capture.tell
 import app.quik.container
 import app.quik.shared.model.EntryPoint
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private const val THUMBNAILS = 4
@@ -181,8 +184,12 @@ class CaptureImageAction : ActionCallback {
         val uri = parameters[uriKey]?.let(Uri::parse) ?: return
         val app = context.applicationContext
         val stored = withContext(Dispatchers.IO) { runCatching { app.container.attachments.copy(uri) }.getOrNull() } ?: return
-        app.container.memos.capture("", EntryPoint.WIDGET, sourceApp = null, files = listOf(stored))
-        Handler(Looper.getMainLooper()).post { Toast.makeText(app, "保存しました", Toast.LENGTH_SHORT).show() }
+        val id = app.container.memos.capture("", EntryPoint.WIDGET, sourceApp = null, files = listOf(stored), sendNow = false)
+        // The widget's work ends here; the send and what it tells outlive it.
+        app.container.scope.launch {
+            val standing = app.container.sendAndWait(listOf(id))
+            Handler(Looper.getMainLooper()).post { tell(app, standing.message("メモ"), standing) }
+        }
     }
 }
 

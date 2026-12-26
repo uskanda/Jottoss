@@ -34,8 +34,10 @@ import app.quik.shared.model.EntryPoint
 import app.quik.ui.Button
 import app.quik.ui.QuikTheme
 import app.quik.ui.Tokens
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** What arrived through the share screen. */
 data class SharedContent(
@@ -101,13 +103,17 @@ class ShareViewModel(
         }
     }
 
-    /** Closing the append screen completes the capture: append the text, then send the memo to the server. */
+    /** Closing the append screen completes the capture: append the text, send the memo, and tell how that went. */
     fun finish() {
         val saved = state.value as? ShareState.Saved ?: return
         if (finished) return
         finished = true
         val ctx = getApplication<Application>()
-        ctx.container.scope.launch { ctx.container.memos.finishCapture(saved.memoId, addition) }
+        ctx.container.scope.launch {
+            ctx.container.memos.finishCapture(saved.memoId, addition)
+            val standing = ctx.container.sendAndWait(listOf(saved.memoId))
+            withContext(Dispatchers.Main) { tell(ctx, standing.message("メモ"), standing) }
+        }
     }
 }
 
