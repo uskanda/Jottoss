@@ -1,4 +1,4 @@
-import type { Bookmark, Media } from "./types";
+import type { Bookmark, LibrarySort, Media } from "./types";
 
 // メディアとブックマークの見せ方。
 
@@ -39,3 +39,16 @@ export function bookmarkName(bookmark: Bookmark, length = 30): string {
 }
 
 export const MEDIA_KIND_LABEL = { image: "画像", video: "動画" } as const;
+
+/**
+ * 一覧の並び。label は選ぶ欄に出す名前、lead は「新しい60件を出しています。」の頭の言葉である。
+ * 値はサーバーの LIBRARY_SORTS（src/library-contract.ts）と合わせる。
+ */
+export const LIBRARY_SORTS: Record<LibrarySort, { label: string; lead: string }> = {
+  newest: { label: "新しい順", lead: "新しい" },
+  oldest: { label: "古い順", lead: "古い" },
+  title: { label: "タイトル順", lead: "タイトルの順に" },
+};
+
+/** URL の ?sort= を読む。省いたときと知らない値は、新しい順にする。 */
+export const parseSort = (value: string | null): LibrarySort => (value !== null && Object.hasOwn(LIBRARY_SORTS, value) ? (value as LibrarySort) : "newest");

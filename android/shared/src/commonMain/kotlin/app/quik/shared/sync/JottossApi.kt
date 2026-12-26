@@ -3,6 +3,7 @@ package app.quik.shared.sync
 import app.quik.shared.library.BookmarkPage
 import app.quik.shared.library.LibraryApi
 import app.quik.shared.library.LibraryKind
+import app.quik.shared.library.LibrarySort
 import app.quik.shared.library.MediaPage
 import app.quik.shared.task.SearchAnswer
 import app.quik.shared.task.Task
@@ -288,23 +289,38 @@ class HttpJottossApi(
     override suspend fun media(
         query: String?,
         cursor: String?,
-    ): MediaPage = call(MediaPage.serializer(), HttpMethod.Get, "/api/media", query = listQuery(query, cursor))
+    ): MediaPage = media(query, cursor, LibrarySort.NEWEST)
 
     override suspend fun bookmarks(
         query: String?,
         cursor: String?,
-    ): BookmarkPage = call(BookmarkPage.serializer(), HttpMethod.Get, "/api/bookmarks", query = listQuery(query, cursor))
+    ): BookmarkPage = bookmarks(query, cursor, LibrarySort.NEWEST)
+
+    override suspend fun media(
+        query: String?,
+        cursor: String?,
+        sort: LibrarySort,
+    ): MediaPage = call(MediaPage.serializer(), HttpMethod.Get, "/api/media", query = listQuery(query, sort, cursor))
+
+    override suspend fun bookmarks(
+        query: String?,
+        cursor: String?,
+        sort: LibrarySort,
+    ): BookmarkPage = call(BookmarkPage.serializer(), HttpMethod.Get, "/api/bookmarks", query = listQuery(query, sort, cursor))
 
     override suspend fun thumbnail(
         kind: LibraryKind,
         id: String,
     ): ByteArray = send(HttpMethod.Get, "/api${kind.path}/${id.encodeURLPathPart()}/thumbnail", null, TIMEOUT_MILLIS).second
 
+    /** The cursor of a page belongs to its order, so the next page is asked for with the same [sort]. */
     private fun listQuery(
         query: String?,
+        sort: LibrarySort,
         cursor: String?,
     ) = buildMap {
         if (query != null) put("q", query)
+        if (sort.value != null) put("sort", sort.value)
         if (cursor != null) put("cursor", cursor)
     }
 

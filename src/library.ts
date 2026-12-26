@@ -3,7 +3,7 @@
 // メモと同じく、読んでから書き込みを1つの batch にまとめる。利用者は1人なので、間に別の書き込みが割り込むことは考えない。
 
 import { serveFile, storeStream } from "./files";
-import type { BookmarkDto, MediaDto, MediaKind, ThumbnailDto } from "./library-contract";
+import type { BookmarkDto, LibrarySort, MediaDto, MediaKind, ThumbnailDto } from "./library-contract";
 import { TOMBSTONE_DAYS, getAttachment, type Stores } from "./memos";
 import { addTagStatements, removeTagStatements, retagStatements, sweepStatement, tagsColumn, type TagSource } from "./tags";
 
@@ -123,19 +123,52 @@ async function findByUrl<T, R extends Row>(db: D1Database, kind: Kind<T, R>, url
   return row && { id: row.id, item: kind.toDto(row) };
 }
 
-/** 一覧の続きを読む位置。直前に返した最後の1件の日時と id である。 */
-export type Cursor = { createdAt: number; id: string };
+/** 一覧の続きを読む位置。直前に返した最後の1件の日時と id である。タイトルの順では、そのタイトルも持つ。 */
+export type Cursor = { createdAt: number; id: string; title: string | null };
 
-const encodeCursor = (cursor: Cursor) => `${cursor.createdAt}:${cursor.id}`;
-
-export function parseCursor(value: string): Cursor | null {
-  const match = /^(\d{1,16}):([A-Za-z0-9_-]{1,64})$/.exec(value);
-  return match ? { createdAt: Number(match[1]), id: match[2]! } : null;
+/** 新しい順の位置は `<日時>:<id>` で、ほかの並びは頭に並びの名前を付ける。タイトルの順は、後ろにタイトルを付ける。 */
+function encodeCursor(sort: LibrarySort, row: Row): string {
+  const position = `${row.created_at}:${row.id}`;
+  if (sort === "newest") return position;
+  return sort === "title" ? `title:${position}:${row.title}` : `${sort}:${position}`;
 }
 
-type Page = { limit: number; cursor: Cursor | null };
+/** 別の並びの位置から続きを読むと、飛ばしたり重ねたりする。その並びの位置でなければ null を返す。 */
+export function parseCursor(value: string, sort: LibrarySort): Cursor | null {
+  const prefix = sort === "newest" ? "" : `${sort}:`;
+  if (!value.startsWith(prefix)) return null;
+  const match = /^(\d{1,16}):([A-Za-z0-9_-]{1,64})(?::([\s\S]*))?$/.exec(value.slice(prefix.length));
+  if (!match) return null;
+  const title = match[3] ?? null;
+  if ((title !== null) !== (sort === "title")) return null;
+  return { createdAt: Number(match[1]), id: match[2]!, title };
+}
 
-/** `createdAt` の新しい順に返す。同じ日時のものは id の大きい順にし、続きを読むときに飛ばさず重ねない。 */
+type Page = { limit: number; sort: LibrarySort; cursor: Cursor | null };
+
+/** 並びの順。どれも最後は id で決めるので、続きを読むときに飛ばさず重ねない。 */
+const ORDER: Record<LibrarySort, string> = {
+  newest: "created_at DESC, id DESC",
+  oldest: "created_at ASC, id ASC",
+  // タイトルの無いものは最後に置く。同じタイトルのものと、タイトルの無いものは、新しい順に並べる。
+  title: "(title = '') ASC, title COLLATE NOCASE ASC, created_at DESC, id DESC",
+};
+
+/** 位置より後ろに並ぶ行の条件。ORDER と同じ順で比べる。 */
+function after(sort: LibrarySort, cursor: Cursor): { condition: string; values: Value[] } {
+  const position = [cursor.createdAt, cursor.createdAt, cursor.id];
+  if (sort === "oldest") return { condition: "(created_at > ? OR (created_at = ? AND id > ?))", values: position };
+  const older = "(created_at < ? OR (created_at = ? AND id < ?))";
+  if (sort === "newest") return { condition: older, values: position };
+  // タイトルの無いものの後ろには、タイトルの無いものしか並ばない。
+  if (!cursor.title) return { condition: `(title = '' AND ${older})`, values: position };
+  return {
+    condition: `(title = '' OR title COLLATE NOCASE > ? OR (title COLLATE NOCASE = ? AND ${older}))`,
+    values: [cursor.title, cursor.title, ...position],
+  };
+}
+
+/** 選んだ並びで返す。 */
 async function listItems<T, R extends Row>(
   db: D1Database,
   kind: Kind<T, R>,
@@ -146,20 +179,21 @@ async function listItems<T, R extends Row>(
   const conditions = [...where];
   const values = [...args];
   if (page.cursor) {
-    conditions.push("(created_at < ? OR (created_at = ? AND id < ?))");
-    values.push(page.cursor.createdAt, page.cursor.createdAt, page.cursor.id);
+    const rest = after(page.sort, page.cursor);
+    conditions.push(rest.condition);
+    values.push(...rest.values);
   }
   const filter = conditions.length > 0 ? ` WHERE ${conditions.join(" AND ")}` : "";
   // 続きがあるかを知るために、1件多く読む。
   const { results } = await db
-    .prepare(`${select(kind)}${filter} ORDER BY created_at DESC, id DESC LIMIT ?`)
+    .prepare(`${select(kind)}${filter} ORDER BY ${ORDER[page.sort]} LIMIT ?`)
     .bind(...values, page.limit + 1)
     .all<R>();
   const rows = results.slice(0, page.limit);
   const last = rows.at(-1);
   return {
     items: rows.map(kind.toDto),
-    nextCursor: results.length > page.limit && last ? encodeCursor({ createdAt: last.created_at, id: last.id }) : null,
+    nextCursor: results.length > page.limit && last ? encodeCursor(page.sort, last) : null,
   };
 }
 

@@ -266,7 +266,7 @@ export function createApp(deps: Deps) {
   app.get("/api/search", async (c) => {
     const q = c.req.query("q")?.trim();
     if (!q) return c.json({ error: "q が要る" }, 400);
-    const page = { limit: SEARCH_LIMIT, cursor: null, tag: null, memoId: null };
+    const page = { limit: SEARCH_LIMIT, sort: "newest" as const, cursor: null, tag: null, memoId: null };
     const [tasks, memos, media, bookmarks] = await Promise.all([
       listTasks(c.env.DB, { status: null, q, project: null, tag: null, suggested: false }),
       listMemos(c.env.DB, { view: "all", q, tag: null, excludeTag: null, limit: SEARCH_LIMIT }),

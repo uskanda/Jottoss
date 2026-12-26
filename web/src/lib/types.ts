@@ -107,6 +107,9 @@ export type MemoList = {
 
 export type MediaKind = "image" | "video";
 
+/** 一覧の並び。新しい順、古い順、タイトルの順である。 */
+export type LibrarySort = "newest" | "oldest" | "title";
+
 export type Thumbnail = { mimeType: string; sizeBytes: number };
 
 export type Media = {

@@ -137,7 +137,7 @@ type MediaDto = {
 
 ### `GET /api/media`
 
-実体の届いているメディアを、`createdAt` の新しい順に返す。
+実体の届いているメディアを返す。並びは `sort` で選ぶ。省くと `createdAt` の新しい順に返す。
 
 | 引数 | 意味 |
 |---|---|
@@ -146,10 +146,23 @@ type MediaDto = {
 | `kind` | `image` か `video` |
 | `sourceUrl` | 取得元の URL が同じもの |
 | `memoId` | 元のメモがその id のもの |
+| `sort` | 並び。`newest`、`oldest`、`title` のどれか。省くと `newest` |
 | `limit` | 1〜200。省くと60 |
-| `cursor` | 前の応答の `nextCursor`。その続きを返す |
+| `cursor` | 前の応答の `nextCursor`。その続きを返す。`sort` は前の要求と同じにする |
 
 応答は `{ "media": MediaDto[], "nextCursor": string | null }` である。続きが無ければ `nextCursor` は null になる。
+
+`sort` の値は次のとおりである。ブックマークの一覧も同じ値を受ける。
+
+| 値 | 並び |
+|---|---|
+| `newest` | `createdAt` の新しい順 |
+| `oldest` | `createdAt` の古い順 |
+| `title` | タイトルの順。文字コードの順に並べ、英字の大文字と小文字は区別しない。タイトルの無いものは最後に置く |
+
+`title` では、同じタイトルのものと、タイトルの無いものを、`createdAt` の新しい順に並べる。
+どの並びでも、`createdAt` まで同じものは id の順に並べる。続きを読むときに、飛ばさず重ねないためである。
+知らない `sort` は 400 で断る。別の `sort` の応答の `nextCursor` を `cursor` に渡したときも、400 で断る。
 
 ### `GET /api/media/:id`
 
@@ -244,7 +257,7 @@ type BookmarkDto = {
 
 ### `GET /api/bookmarks`
 
-`createdAt` の新しい順に返す。
+並びは `sort` で選ぶ。省くと `createdAt` の新しい順に返す。
 
 | 引数 | 意味 |
 |---|---|
@@ -252,8 +265,9 @@ type BookmarkDto = {
 | `tag` | そのタグが付いたもの |
 | `url` | URL が同じもの |
 | `memoId` | 元のメモがその id のもの |
+| `sort` | 並び。値と決まりは `GET /api/media` と同じである。省くと `newest` |
 | `limit` | 1〜200。省くと50 |
-| `cursor` | 前の応答の `nextCursor` |
+| `cursor` | 前の応答の `nextCursor`。`sort` は前の要求と同じにする |
 
 応答は `{ "bookmarks": BookmarkDto[], "nextCursor": string | null }` である。
 

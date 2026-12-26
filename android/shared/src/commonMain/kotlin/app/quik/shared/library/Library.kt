@@ -67,6 +67,21 @@ enum class LibraryKind(
     BOOKMARKS("ブックマーク", "/bookmarks"),
 }
 
+/**
+ * The orders the server offers for both lists (`sort` in plans/media-bookmarks/api.md). [value] is what the server and
+ * the PWA call it; null is their default, which is left out of the request.
+ */
+enum class LibrarySort(
+    val label: String,
+    val value: String?,
+) {
+    NEWEST("新しい順", null),
+    OLDEST("古い順", "oldest"),
+
+    /** Ignores case. Items without a title come last. */
+    TITLE("タイトル順", "title"),
+}
+
 /** One row of the list, the same for both kinds. */
 data class LibraryItem(
     val kind: LibraryKind,
@@ -83,6 +98,7 @@ data class LibraryItem(
 
 /** The library API of the server. Media and bookmarks live only there (docs/android.md, "ライブラリ"). */
 interface LibraryApi {
+    /** The newest first. */
     suspend fun media(
         query: String?,
         cursor: String?,
@@ -93,6 +109,19 @@ interface LibraryApi {
         cursor: String?,
     ): BookmarkPage
 
+    /** In the order [sort]. An API that cannot sort answers in its own order, the newest first. */
+    suspend fun media(
+        query: String?,
+        cursor: String?,
+        sort: LibrarySort,
+    ): MediaPage = media(query, cursor)
+
+    suspend fun bookmarks(
+        query: String?,
+        cursor: String?,
+        sort: LibrarySort,
+    ): BookmarkPage = bookmarks(query, cursor)
+
     suspend fun thumbnail(
         kind: LibraryKind,
         id: String,
@@ -102,12 +131,20 @@ interface LibraryApi {
 data class LibraryState(
     val kind: LibraryKind = LibraryKind.MEDIA,
     val query: String = "",
-    /** Null before the first answer for [kind] and [query]. */
+    val sort: LibrarySort = LibrarySort.NEWEST,
+    /** Null before the first answer for [kind], [query] and [sort]. */
     val items: List<LibraryItem>? = null,
     val nextCursor: String? = null,
     val loading: Boolean = false,
     val failure: ApiException? = null,
-)
+) {
+    /** Whether this is the list of [kind] for [query] in the order [sort]: an answer for another list is dropped. */
+    internal fun shows(
+        kind: LibraryKind,
+        query: String,
+        sort: LibrarySort,
+    ) = this.kind == kind && this.query == query && this.sort == sort
+}
 
 /** Reads the library from the server. Nothing is kept on the device but the thumbnails seen in this run. */
 class LibraryStore(
@@ -121,17 +158,18 @@ class LibraryStore(
     private var failedCursor: String? = null
 
     /**
-     * Reads the first page of [kind] for [query]. The list already shown for them is kept, with the pages added by [more],
-     * unless [refresh] asks to read it again. Cancelling it drops the answer, so the last ask wins.
+     * Reads the first page of [kind] for [query] in the order [sort]. The list already shown for them is kept, with the
+     * pages added by [more], unless [refresh] asks to read it again. Cancelling it drops the answer, so the last ask wins.
      */
     suspend fun load(
         kind: LibraryKind,
         query: String,
+        sort: LibrarySort = LibrarySort.NEWEST,
         refresh: Boolean = false,
     ) {
         val word = query.trim()
         val current = mutable.value
-        val same = current.kind == kind && current.query == word
+        val same = current.shows(kind, word, sort)
         if (same && !refresh && current.items != null) {
             if (current.failure == null) return
             // Only a next page failed: what is shown stays, and that page is asked for again.
@@ -139,14 +177,25 @@ class LibraryStore(
         }
         failedCursor = null
         mutable.value =
-            LibraryState(kind, word, items = current.items.takeIf { same }, nextCursor = current.nextCursor.takeIf { same }, loading = true)
-        read(kind, word, cursor = null)
+            LibraryState(
+                kind,
+                word,
+                sort,
+                items = current.items.takeIf { same },
+                nextCursor = current.nextCursor.takeIf { same },
+                loading = true,
+            )
+        read(kind, word, sort, cursor = null)
     }
 
     /** Asks again for what failed: the next page if that was it, else the whole list. */
     suspend fun retry() {
         val current = mutable.value
-        if (failedCursor != null && current.nextCursor == failedCursor) more() else load(current.kind, current.query, refresh = true)
+        if (failedCursor != null && current.nextCursor == failedCursor) {
+            more()
+        } else {
+            load(current.kind, current.query, current.sort, refresh = true)
+        }
     }
 
     /** Reads the next page, after the items already shown. */
@@ -156,12 +205,13 @@ class LibraryStore(
         if (current.loading) return
         failedCursor = null
         mutable.update { it.copy(loading = true, failure = null) }
-        read(current.kind, current.query, cursor)
+        read(current.kind, current.query, current.sort, cursor)
     }
 
     private suspend fun read(
         kind: LibraryKind,
         query: String,
+        sort: LibrarySort,
         cursor: String?,
     ) {
         try {
@@ -169,14 +219,14 @@ class LibraryStore(
             val ask = query.ifEmpty { null }
             val (items, next) =
                 when (kind) {
-                    LibraryKind.MEDIA -> server.media(ask, cursor).let { page -> page.media.map { it.item() } to page.nextCursor }
+                    LibraryKind.MEDIA -> server.media(ask, cursor, sort).let { page -> page.media.map { it.item() } to page.nextCursor }
                     LibraryKind.BOOKMARKS ->
-                        server.bookmarks(ask, cursor).let { page ->
+                        server.bookmarks(ask, cursor, sort).let { page ->
                             page.bookmarks.map { it.item() } to page.nextCursor
                         }
                 }
             mutable.update {
-                if (it.kind != kind || it.query != query) return@update it
+                if (!it.shows(kind, query, sort)) return@update it
                 val before = if (cursor == null) emptyList() else it.items.orEmpty()
                 it.copy(
                     items =
@@ -191,10 +241,10 @@ class LibraryStore(
             }
         } catch (e: ApiException) {
             if (cursor != null) failedCursor = cursor
-            mutable.update { if (it.kind != kind || it.query != query) it else it.copy(loading = false, failure = e) }
+            mutable.update { if (it.shows(kind, query, sort)) it.copy(loading = false, failure = e) else it }
         } catch (e: CancellationException) {
-            // Another kind or word took over, or the screen closed: the next ask must not wait for this one.
-            mutable.update { if (it.kind != kind || it.query != query) it else it.copy(loading = false) }
+            // Another kind, word or order took over, or the screen closed: the next ask must not wait for this one.
+            mutable.update { if (it.shows(kind, query, sort)) it.copy(loading = false) else it }
             throw e
         }
     }
