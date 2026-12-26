@@ -1,0 +1,20 @@
+{
+  "manifest_version": 3,
+  "name": "Jottoss",
+  "version": "1.0.0",
+  "description": "選択した文字列、リンクの URL、開いているページの URL を Jottoss のメモに入れる。",
+  "minimum_chrome_version": "120",
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "action": {
+    "default_title": "このページの URL を Jottoss のメモに入れる",
+    "default_icon": { "16": "icons/icon-16.png", "32": "icons/icon-32.png" }
+  },
+  "background": { "service_worker": "background.js", "type": "module" },
+  "permissions": ["activeTab", "alarms", "contextMenus", "notifications", "scripting", "storage"],
+  "host_permissions": ["https://jottoss.uskan.dev/*"]
+}
