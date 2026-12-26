@@ -71,6 +71,8 @@ Jottossは、続けることを最優先にした個人用のToDoアプリであ
 | 探すと、メモからたどるリンク（メモの行の件数、メモのダイアログの一覧、「元のメモを開く」） | 実装した（API・PWA） |
 | Android・CLI・MCP からの操作 | まだ |
 
+PC の Chrome からは、[Chrome 拡張](extension/README.md)で、選んだ文字列・リンクの URL・開いているページの URL をメモに入れる。
+
 ## 開発
 
 Node 24 と pnpm を使う。
@@ -100,6 +102,7 @@ make web-dev  # 画面を直しながら見る。make dev を動かしたまま�
 | `src/xpost.ts` | X のポストを FxTwitter で読む |
 | `android/` | Android アプリ。ビルドと確かめ方は [android/README.md](android/README.md)、振る舞いは [docs/android.md](docs/android.md) にある |
 | `cli/jt.ts` | CLI |
+| `extension/` | Chrome 拡張。`make extension` で zip にする。入れ方は [extension/README.md](extension/README.md) にある |
 | `test/` | API を通したテスト |
 
 設定値は `wrangler.toml` の `[vars]` に置く。

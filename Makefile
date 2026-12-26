@@ -1,6 +1,6 @@
-.PHONY: verify typecheck lint test cli-test web dev web-dev deploy
+.PHONY: verify typecheck lint test cli-test extension-test extension web dev web-dev deploy
 
-verify: typecheck lint web test cli-test
+verify: typecheck lint web test cli-test extension-test
 
 typecheck:
 	./node_modules/.bin/tsc -p .
@@ -20,6 +20,15 @@ test: web
 # CLI のテストは Workers ではなく Node で動かす。
 cli-test:
 	node --test 'cli/*.test.ts'
+
+extension-test:
+	node --test 'extension/test/*.test.js'
+
+# Chrome 拡張を、別の PC に渡せる zip にする。
+extension:
+	mkdir -p dist
+	rm -f dist/jottoss-chrome.zip
+	cd extension && zip -qrX ../dist/jottoss-chrome.zip app -x '*.DS_Store'
 
 dev: web
 	./node_modules/.bin/wrangler d1 migrations apply jottoss --local
