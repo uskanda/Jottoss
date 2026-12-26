@@ -1,7 +1,7 @@
 "use client";
 
 import { ListTodo, Paperclip, X } from "lucide-react";
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useRef, useState, type FormEvent } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import { useApp } from "@/components/app/app-provider";
@@ -11,6 +11,7 @@ import { ToggleChip } from "@/components/app/toggle-chip";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { useScreenData } from "@/hooks/use-screen-data";
 import { api } from "@/lib/api";
 import {
   ACCEPTED_FILES,
@@ -44,11 +45,11 @@ export function InboxView() {
   const [data, setData] = useState<MemoList | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
-  const load = useCallback(() => {
-    api.listMemos(view).then(setData, showError);
-  }, [view, showError]);
-
-  useEffect(load, [load]);
+  const read = useCallback(async () => {
+    const list = await api.listMemos(view);
+    return () => setData(list);
+  }, [view]);
+  const { load, changed } = useScreenData(read, showError);
 
   const go = (next: { view?: MemoView; state?: MemoState | null }) => {
     const query = new URLSearchParams();
@@ -65,6 +66,7 @@ export function InboxView() {
     setBusy(memo.id);
     try {
       const { task, created } = await api.memoToTask(memo.id);
+      changed();
       setData((d) => d && { ...d, taskIds: { ...d.taskIds, [memo.id]: task.id } });
       toast(created ? "ToDoにしました。メモは残ります" : "このメモからは、もう ToDo を作ってあります", {
         action: { label: "開く", onClick: () => openTask(task) },
@@ -77,7 +79,9 @@ export function InboxView() {
   };
 
   const added = (memo: Memo) => {
-    if (view === "inbox") setData((d) => d && { ...d, memos: [memo, ...d.memos.filter((m) => m.id !== memo.id)] });
+    if (view !== "inbox") return;
+    changed();
+    setData((d) => d && { ...d, memos: [memo, ...d.memos.filter((m) => m.id !== memo.id)] });
   };
 
   const memos = data?.memos.filter((m) => !state || memoState(m) === state) ?? null;

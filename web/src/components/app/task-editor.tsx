@@ -44,8 +44,8 @@ function EditorForm({ task, onSaved, onClose }: { task: Task; onSaved: () => voi
   const [saving, setSaving] = useState(false);
   const [confirmingMemo, setConfirmingMemo] = useState(false);
 
-  // アーカイブしたプロジェクトは、今そのタスクが入っているときだけ選択肢に残す。
-  const options = projects.filter((p) => p.status === "active" || p.id === task.project_id);
+  // アーカイブしたプロジェクトは、今そのタスクが入っているときと、選んだ後にアーカイブされたときだけ選択肢に残す。
+  const options = projects.filter((p) => p.status === "active" || p.id === task.project_id || p.id === projectId);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();

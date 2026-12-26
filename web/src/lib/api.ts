@@ -19,6 +19,8 @@ import type {
   WeeklyReview,
 } from "./types";
 
+const OFFLINE_MESSAGE = "通信できませんでした。電波の良いところで、もう一度試してください。";
+
 /** 画面で利用者に見せてよい失敗。reload はログインし直しが要るとき、offline は通信できないかサーバーが一時的に失敗したとき（後で送り直せる）。 */
 export class UiError extends Error {
   readonly reload: boolean;
@@ -44,7 +46,7 @@ async function send<T>(method: string, path: string, { type, body }: { type?: st
   try {
     res = await fetch(path, { method, headers: type ? { "content-type": type } : {}, body, redirect: "manual" });
   } catch {
-    throw new UiError("通信できませんでした。電波の良いところで、もう一度試してください。", { offline: true });
+    throw new UiError(OFFLINE_MESSAGE, { offline: true });
   }
   if (res.type === "opaqueredirect" || (res.status >= 300 && res.status < 400)) {
     throw new UiError("ログインが切れたようです。再読み込みしてください。", { reload: true });
@@ -54,7 +56,12 @@ async function send<T>(method: string, path: string, { type, body }: { type?: st
   if (!(res.headers.get("content-type") ?? "").includes("application/json")) {
     throw new UiError(`サーバーが応答できませんでした (${res.status})。少し待ってから、もう一度試してください。`, { offline: true });
   }
-  const data = (await res.json()) as T & { error?: string };
+  let data: T & { error?: string };
+  try {
+    data = await res.json();
+  } catch {
+    throw new UiError(OFFLINE_MESSAGE, { offline: true }); // 本文の途中で切れた
+  }
   if (!res.ok) throw new UiError(data.error ?? `うまくいきませんでした (${res.status})`, { offline: retry });
   return data;
 }

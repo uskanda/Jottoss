@@ -10,6 +10,7 @@ import { ToggleChip } from "@/components/app/toggle-chip";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useLeaving } from "@/hooks/use-leaving";
+import { useScreenData } from "@/hooks/use-screen-data";
 import { api, UiError } from "@/lib/api";
 import { onOutboxChange, readOutbox, serverOutbox, writeOutbox } from "@/lib/outbox";
 import type { NewTask, Task } from "@/lib/types";
@@ -30,23 +31,32 @@ export function HomeView() {
   const { leaving, start, cancel, finish } = useLeaving();
   const mounted = useRef(true);
 
-  const load = useCallback(() => {
-    Promise.all([api.listTasks(project ? { status: "active", project } : {}), loadProjects()]).then(([data]) => {
+  const read = useCallback(async () => {
+    const [data] = await Promise.all([api.listTasks(project ? { status: "active", project } : {}), loadProjects()]);
+    return () => {
       setTasks(data.tasks);
       setDormantCount(data.dormant_count);
-    }, showError);
-  }, [project, loadProjects, setDormantCount, showError]);
+    };
+  }, [project, loadProjects, setDormantCount]);
+  const { load, changed } = useScreenData(read, showError);
 
   // 送信待ちを送れたら（outboxSent が増えたら）読み直す。
   useEffect(() => {
+    if (outboxSent > 0) load();
+  }, [load, outboxSent]);
+
+  useEffect(() => {
     mounted.current = true;
-    load();
     return () => {
       mounted.current = false;
     };
-  }, [load, outboxSent]);
+  }, []);
 
-  const replaceTask = (task: Task) => setTasks((list) => list?.map((t) => (t.id === task.id ? task : t)) ?? null);
+  const changeTasks = (change: (list: Task[]) => Task[]) => {
+    changed();
+    setTasks((list) => list && change(list));
+  };
+  const replaceTask = (task: Task) => changeTasks((list) => list.map((t) => (t.id === task.id ? task : t)));
 
   const watchSuggestions = async (task: Task) => {
     if (task.tags.length > 0) return; // タグを付けて入れたものには提案が来ない
@@ -68,7 +78,9 @@ export function HomeView() {
     setPending((p) => [body, ...p]);
     try {
       const { task } = await api.createTask(body);
-      setTasks((list) => [task, ...(list ?? [])]);
+      changed();
+      // 投入と読み直しが重なると、読み直した一覧にもう入っていることがある。
+      setTasks((list) => [task, ...(list ?? []).filter((t) => t.id !== task.id)]);
       void watchSuggestions(task);
       return true;
     } catch (e) {
@@ -88,7 +100,7 @@ export function HomeView() {
     start(task.id);
     try {
       await api.updateTask(task.id, { status: "done" });
-      finish(() => setTasks((list) => list?.filter((t) => t.id !== task.id) ?? null));
+      finish(task.id, () => changeTasks((list) => list.filter((t) => t.id !== task.id)));
       toast("完了にしました", {
         action: {
           label: "元に戻す",

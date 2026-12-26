@@ -1,8 +1,10 @@
 "use client";
 
 import { ChevronDown, Tag } from "lucide-react";
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useState, type ReactNode } from "react";
+import { useForegroundRefresh } from "@/hooks/use-foreground-refresh";
 import { api } from "@/lib/api";
+import { createReadOrder } from "@/lib/read-order";
 import type { TagCount } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { ToggleChip } from "./toggle-chip";
@@ -26,14 +28,19 @@ export function TagFilter({ kind, value, onChange, refresh, children }: Props) {
   const panelId = useId();
   const [tags, setTags] = useState<TagCount[]>([]);
   const [expanded, setExpanded] = useState(false);
+  const [order] = useState(createReadOrder);
 
   // タグは後から出す。読めなくても、一覧は見られる。
+  const load = useCallback(() => {
+    const turn = order.start();
+    return api.listTags(kind).then(({ tags }) => {
+      if (turn.apply()) setTags([...tags].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, "ja")));
+    });
+  }, [kind, order]);
   useEffect(() => {
-    api.listTags(kind).then(
-      ({ tags }) => setTags([...tags].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, "ja"))),
-      () => {},
-    );
-  }, [kind, refresh]);
+    load().catch(() => {});
+  }, [load, refresh]);
+  useForegroundRefresh(load, () => {});
 
   // 選んでいるタグは、もう付いたものが無くても出す。外せるようにするためである。
   const shown = value && !tags.some((t) => t.name === value) ? [...tags, { name: value, count: 0 }] : tags;
