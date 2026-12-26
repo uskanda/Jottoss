@@ -6,6 +6,7 @@ import { Hono, type Context } from "hono";
 import {
   BOOKMARK_LIMIT,
   FILE_NAME_MAX,
+  LIBRARY_SORTS,
   LIST_MAX,
   MAX_MEDIA_BYTES,
   MAX_THUMBNAIL_BYTES,
@@ -14,6 +15,7 @@ import {
   SUMMARY_MAX,
   TITLE_MAX,
   URL_MAX,
+  type LibrarySort,
   type ThumbnailDto,
 } from "./library-contract";
 import {
@@ -299,13 +301,17 @@ function parseTagChange(body: Body): TagChange | string {
 
 type Query = Record<string, string | undefined>;
 
-/** 一覧の件数と、続きを読む位置。 */
-function parsePage(query: Query, defaultLimit: number): { limit: number; cursor: Cursor | null } | string {
+const isSort = (value: string): value is LibrarySort => (LIBRARY_SORTS as readonly string[]).includes(value);
+
+/** 一覧の件数、並び、続きを読む位置。 */
+function parsePage(query: Query, defaultLimit: number): { limit: number; sort: LibrarySort; cursor: Cursor | null } | string {
   const limit = query.limit === undefined ? defaultLimit : Number(query.limit);
   if (!Number.isInteger(limit) || limit < 1 || limit > LIST_MAX) return `limit は1から${LIST_MAX}の整数にする`;
-  const cursor = query.cursor === undefined ? null : parseCursor(query.cursor);
-  if (query.cursor !== undefined && !cursor) return "cursor は前の応答の nextCursor にする";
-  return { limit, cursor };
+  const sort = query.sort ?? "newest";
+  if (!isSort(sort)) return `sort は ${LIBRARY_SORTS.join(" か ")} にする`;
+  const cursor = query.cursor === undefined ? null : parseCursor(query.cursor, sort);
+  if (query.cursor !== undefined && !cursor) return "cursor は、同じ sort の前の応答の nextCursor にする";
+  return { limit, sort, cursor };
 }
 
 /** 絞り込みの URL。省けば null、URL として読めなければ undefined。 */

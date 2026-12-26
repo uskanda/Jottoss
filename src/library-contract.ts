@@ -19,6 +19,13 @@ export const LIST_MAX = 200;
 
 export type MediaKind = "image" | "video";
 
+/**
+ * 一覧の並び。newest は `createdAt` の新しい順、oldest は古い順、title はタイトルの順である。
+ * タイトルの順は英字の大小を区別せず、タイトルの無いものを最後に置く。
+ */
+export const LIBRARY_SORTS = ["newest", "oldest", "title"] as const;
+export type LibrarySort = (typeof LIBRARY_SORTS)[number];
+
 export type ThumbnailDto = { mimeType: string; sizeBytes: number };
 
 /** 日時はすべて Unix 時刻のミリ秒。 */
@@ -67,14 +74,14 @@ export type BookmarkDto = {
 
 /** `POST /api/media`。201 は新しく作った、200 はすでにあるものを返した。 */
 export type CreateMediaResponse = { media: MediaDto; created: boolean };
-/** `GET /api/media?q=…&tag=…&kind=…&sourceUrl=…&memoId=…&limit=…&cursor=…` */
+/** `GET /api/media?q=…&tag=…&kind=…&sourceUrl=…&memoId=…&sort=…&limit=…&cursor=…` */
 export type MediaListResponse = { media: MediaDto[]; nextCursor: string | null };
 /** `GET`・`PATCH /api/media/:id`、タグ・実体・サムネイルを変える API。 */
 export type MediaResponse = { media: MediaDto };
 
 /** `POST /api/bookmarks` */
 export type CreateBookmarkResponse = { bookmark: BookmarkDto; created: boolean };
-/** `GET /api/bookmarks?q=…&tag=…&url=…&memoId=…&limit=…&cursor=…` */
+/** `GET /api/bookmarks?q=…&tag=…&url=…&memoId=…&sort=…&limit=…&cursor=…` */
 export type BookmarkListResponse = { bookmarks: BookmarkDto[]; nextCursor: string | null };
 export type BookmarkResponse = { bookmark: BookmarkDto };
 
