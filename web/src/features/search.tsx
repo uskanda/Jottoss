@@ -10,7 +10,9 @@ import { RestoreButton } from "@/components/app/restore-button";
 import { StatusBadge, TaskRow } from "@/components/app/task-row";
 import { ToggleChip } from "@/components/app/toggle-chip";
 import { Input } from "@/components/ui/input";
+import { useForegroundRefresh } from "@/hooks/use-foreground-refresh";
 import { api } from "@/lib/api";
+import { createReadOrder } from "@/lib/read-order";
 import { STATUS_LABEL, type Bookmark, type Media, type Memo, type Task } from "@/lib/types";
 
 const DEBOUNCE_MS = 250;
@@ -43,23 +45,30 @@ export function SearchView() {
   const kind: Kind | null = choice.kind;
   const [q, setQ] = useState("");
   const [result, setResult] = useState<{ q: string; hits: Hit[] } | null>(null);
-  const seq = useRef(0);
+  const [order] = useState(createReadOrder);
+  const lastQuery = useRef("");
 
   const run = useCallback(
     async (text: string) => {
       const query = text.trim();
-      const mine = ++seq.current;
+      if (query !== lastQuery.current) order.reset(); // 前の語の結果は当てない
+      lastQuery.current = query;
       if (!query) return setResult(null);
-      const [data] = await Promise.all([api.search(query), loadProjects()]);
+      const turn = order.start();
+      const [data] = await Promise.all([api.search(query), loadProjects()]).catch((e: unknown) => {
+        if (turn.isStale()) return [null];
+        throw e;
+      });
+      if (!data) return;
       const hits: Hit[] = [
         ...data.tasks.map((task) => ({ kind: "task" as const, at: Date.parse(task.created_at), task })),
         ...data.memos.map((memo) => ({ kind: "memo" as const, at: memo.createdAt, memo })),
         ...data.media.map((media) => ({ kind: "media" as const, at: media.createdAt, media })),
         ...data.bookmarks.map((bookmark) => ({ kind: "bookmark" as const, at: bookmark.createdAt, bookmark })),
       ].sort((a, b) => b.at - a.at);
-      if (mine === seq.current) setResult({ q: query, hits }); // 後から打った語の結果を優先する
+      if (turn.apply()) setResult({ q: query, hits });
     },
-    [loadProjects],
+    [loadProjects, order],
   );
 
   useEffect(() => {
@@ -68,6 +77,7 @@ export function SearchView() {
   }, [q, run, showError]);
 
   const reload = () => run(q).catch(showError);
+  useForegroundRefresh(() => run(q), showError);
   const setKind = (next: Kind | null) => router.replace(next ? `${pathname}?kind=${next}` : pathname);
   const hits = result?.hits.filter((h) => !kind || h.kind === kind) ?? null;
 

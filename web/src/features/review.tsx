@@ -1,11 +1,12 @@
 "use client";
 
 import { Bell, BellOff } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useApp } from "@/components/app/app-provider";
 import { PageTitle, StatusText } from "@/components/app/page-title";
 import { StatusBadge, taskMeta } from "@/components/app/task-row";
 import { Button } from "@/components/ui/button";
+import { useScreenData } from "@/hooks/use-screen-data";
 import { api } from "@/lib/api";
 import { readPush, startPush, stopPush, type PushState } from "@/lib/push";
 import { STATUS_LABEL, type ReviewAction, type ReviewItem, type WeeklyReview } from "@/lib/types";
@@ -22,12 +23,16 @@ export function ReviewView() {
   const { loadProjects, showError } = useApp();
   const [review, setReview] = useState<WeeklyReview | null>(null);
 
-  useEffect(() => {
-    Promise.all([api.review(), loadProjects()]).then(([data]) => setReview(data), showError);
-  }, [loadProjects, showError]);
+  const read = useCallback(async () => {
+    const [data] = await Promise.all([api.review(), loadProjects()]);
+    return () => setReview(data);
+  }, [loadProjects]);
+  const { changed } = useScreenData(read, showError);
 
-  const sorted = (item: ReviewItem, dropped: number) =>
+  const sorted = (item: ReviewItem, dropped: number) => {
+    changed();
     setReview((r) => r && { ...r, dropped_this_week: dropped, tasks: r.tasks.map((t) => (t.id === item.id ? item : t)) });
+  };
 
   return (
     <section aria-labelledby="review-title">
@@ -44,7 +49,7 @@ export function ReviewView() {
         {!review ? "読み込み中…" : review.tasks.length ? "1件ずつ、続ける・いつか・捨てるを選んでください。" : "今週見直すものはありません。"}
       </StatusText>
       <ul aria-label="今週見直すもの" className="grid gap-3">
-        {review?.tasks.map((item) => <ReviewCard key={item.id} item={item} onSorted={sorted} />)}
+        {review?.tasks.map((item) => <ReviewCard key={`${review.week}-${item.id}`} item={item} onSorted={sorted} />)}
       </ul>
       <p className="mt-4 text-sm text-muted-foreground">選ばなかったものはそのまま残り、4週間後にまた候補になります。</p>
       <PushRow />

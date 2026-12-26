@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { useForegroundRefresh } from "@/hooks/use-foreground-refresh";
 import { api } from "@/lib/api";
 import { tagText } from "@/lib/tags";
 import type { Project } from "@/lib/types";
@@ -26,6 +27,7 @@ export function ProjectsView() {
   useEffect(() => {
     load().catch(showError);
   }, [load, showError]);
+  useForegroundRefresh(load, showError);
 
   const create = async (event: FormEvent) => {
     event.preventDefault();

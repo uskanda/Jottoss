@@ -3,8 +3,10 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { toast } from "sonner";
+import { useForegroundRefresh } from "@/hooks/use-foreground-refresh";
 import { api, UiError } from "@/lib/api";
 import { readOutbox, writeOutbox } from "@/lib/outbox";
+import { createReadOrder } from "@/lib/read-order";
 import { registerServiceWorker } from "@/lib/service-worker";
 import type { Project, Task } from "@/lib/types";
 import { BookmarkViewer, type OpenBookmark } from "./bookmark-viewer";
@@ -18,7 +20,7 @@ type AppState = {
   projects: Project[];
   loadProjects: () => Promise<Project[]>;
   dormantCount: number | null;
-  setDormantCount: (n: number | ((n: number) => number)) => void;
+  setDormantCount: (n: number) => void;
   showError: (error: unknown) => void;
   /** 送信待ちを送れたときに増える。今やるの画面が読み直しに使う。 */
   outboxSent: number;
@@ -51,7 +53,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
   const [projects, setProjects] = useState<Project[]>([]);
-  const [dormantCount, setDormantCountState] = useState<number | null>(null);
+  const [dormantCount, setDormantCount] = useState<number | null>(null);
   const [error, setError] = useState<ShownError | null>(null);
   const [outboxSent, setOutboxSent] = useState(0);
   const [editing, setEditing] = useState<{ task: Task; onSaved: () => void } | null>(null);
@@ -59,6 +61,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [viewingMedia, setViewingMedia] = useState<OpenMedia>(null);
   const [viewingBookmark, setViewingBookmark] = useState<OpenBookmark>(null);
   const flushing = useRef(false);
+  const [projectsOrder] = useState(createReadOrder);
 
   const showError = useCallback((e: unknown) => {
     if (e instanceof UiError) setError({ message: e.message, reload: e.reload });
@@ -69,14 +72,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const loadProjects = useCallback(async () => {
+    const turn = projectsOrder.start();
     const { projects } = await api.listProjects();
-    setProjects(projects);
+    if (turn.apply()) setProjects(projects);
     return projects;
-  }, []);
-
-  const setDormantCount = useCallback((n: number | ((n: number) => number)) => {
-    setDormantCountState((now) => (typeof n === "function" ? n(now ?? 0) : n));
-  }, []);
+  }, [projectsOrder]);
 
   /** 送信待ちを順に送り、送れた件数を返す。 */
   const sendOutbox = useCallback(async (): Promise<number> => {
@@ -118,10 +118,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [flushOutbox, router]);
 
   // 今やると寝かせの画面は自分で件数を読む。ほかの画面では隅の件数だけを読み直す。
-  useEffect(() => {
-    if (pathname === "/" || pathname === "/dormant") return;
-    api.listTasks({ status: "dormant" }).then((d) => setDormantCount(d.dormant_count), () => {});
+  const loadDormantCount = useCallback(() => {
+    if (pathname === "/" || pathname === "/dormant") return Promise.resolve();
+    return api.listTasks({ status: "dormant" }).then((d) => setDormantCount(d.dormant_count));
   }, [pathname, setDormantCount]);
+  useEffect(() => {
+    loadDormantCount().catch(() => {});
+  }, [loadDormantCount]);
+  useForegroundRefresh(loadDormantCount, () => {});
 
   const openEditor = useCallback((task: Task, onSaved: () => void) => setEditing({ task, onSaved }), []);
   const openMemo = useCallback((id: string, onChanged: () => void) => setViewing({ id, onChanged }), []);
