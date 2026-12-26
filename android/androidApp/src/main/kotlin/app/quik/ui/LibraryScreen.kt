@@ -6,7 +6,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -14,6 +16,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -27,6 +33,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -38,6 +45,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
@@ -46,6 +54,7 @@ import app.quik.R
 import app.quik.container
 import app.quik.shared.library.LibraryItem
 import app.quik.shared.library.LibraryKind
+import app.quik.shared.library.LibrarySort
 import app.quik.shared.sync.ApiFailure
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.delay
@@ -69,20 +78,31 @@ fun LibraryScreen(nav: Navigator) {
     val online by container.connectivity.online.collectAsState()
     var kind by rememberSaveable { mutableStateOf(LibraryKind.MEDIA) }
     var text by rememberSaveable { mutableStateOf("") }
+    var sort by rememberSaveable { mutableStateOf(LibrarySort.NEWEST) }
 
-    // Also runs on coming back to the tab; the store keeps the list already read for the same kind and word.
-    LaunchedEffect(kind, text, online) {
-        if (text.isNotBlank()) delay(DEBOUNCE_MILLIS)
-        container.library.load(kind, text)
+    // Also runs on coming back to the tab; the store keeps the list already read for the same kind, word and order.
+    LaunchedEffect(kind, text, sort, online) {
+        // Typing waits for a pause. Another kind or order is asked for at once.
+        if (text.isNotBlank() && text.trim() != state.query) delay(DEBOUNCE_MILLIS)
+        container.library.load(kind, text, sort)
     }
 
     TabScreen(Screen.Tab.LIBRARY, nav, actions = {
-        TextButton(onClick = { openWebPage(context, kind.path, notices) }) {
+        // The PWA shows the same order (`?sort=`, docs/design-system.md).
+        val path = sort.value?.let { "${kind.path}?sort=$it" } ?: kind.path
+        TextButton(onClick = { openWebPage(context, path, notices) }) {
             Text("ブラウザで開く", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }) {
-        Row(horizontalArrangement = Arrangement.spacedBy(Tokens.spacingSm)) {
+        // The order sits at the end of the line. With large text it does not fit beside the two kinds and takes the next line.
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(Tokens.spacingSm),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
             LibraryKind.entries.forEach { FilterChip(selected = kind == it, onClick = { kind = it }, label = { Text(it.label) }) }
+            Spacer(modifier = Modifier.weight(1f))
+            SortMenu(sort, onChoose = { sort = it })
         }
         OutlinedTextField(
             value = text,
@@ -109,13 +129,13 @@ fun LibraryScreen(nav: Navigator) {
                 onRetry = { scope.launch { container.library.retry() } },
             )
         }
-        val items = state.items.takeIf { state.kind == kind }
+        val items = state.items.takeIf { state.kind == kind && state.sort == sort }
         when {
             items == null -> if (state.loading) StatusText("読み込んでいます…")
             items.isEmpty() ->
                 StatusText(if (state.query.isEmpty()) "${kind.label}はまだありません。" else "「${state.query}」を含む${kind.label}はありません。")
             else -> {
-                val rows = key(kind, state.query) { rememberLazyListState() }
+                val rows = key(kind, state.query, sort) { rememberLazyListState() }
                 LazyColumn(state = rows, modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Tokens.spacingSm)) {
                     items(items, key = { "${it.kind}/${it.id}" }) { item ->
                         LibraryCard(item) {
@@ -144,6 +164,41 @@ fun LibraryScreen(nav: Navigator) {
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+/** Chooses the order of the list (docs/android.md, "ライブラリ"). The chip names the order in use. */
+@Composable
+private fun SortMenu(
+    sort: LibrarySort,
+    onChoose: (LibrarySort) -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        AssistChip(
+            onClick = { open = true },
+            label = { Text(sort.label, maxLines = 1) },
+            leadingIcon = {
+                Icon(painterResource(R.drawable.ic_sort), contentDescription = null, modifier = Modifier.size(AssistChipDefaults.IconSize))
+            },
+            modifier = Modifier.semantics { contentDescription = "並びを選ぶ。今は${sort.label}" },
+        )
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            LibrarySort.entries.forEach { choice ->
+                DropdownMenuItem(
+                    text = { Text(choice.label) },
+                    onClick = {
+                        open = false
+                        onChoose(choice)
+                    },
+                    // The order in use is marked with a check, and said to a screen reader as selected.
+                    leadingIcon = {
+                        if (choice == sort) Icon(painterResource(R.drawable.ic_check), contentDescription = null)
+                    },
+                    modifier = Modifier.semantics { selected = choice == sort },
+                )
             }
         }
     }
