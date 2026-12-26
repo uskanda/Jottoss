@@ -21,8 +21,14 @@ class RemoteFiles(
     private val dir = File(context.cacheDir, FOLDER)
     private val lock = Mutex()
 
-    /** The file to show: the one kept on the device, or a copy fetched from the server. Null when neither is there. */
-    suspend fun fileFor(attachment: AttachmentEntity): File? {
+    /**
+     * The file to show: the one kept on the device, or a copy fetched from the server. Null when neither is there, or
+     * when only the server has it and it is larger than [fetchUpTo] bytes.
+     */
+    suspend fun fileFor(
+        attachment: AttachmentEntity,
+        fetchUpTo: Long = Long.MAX_VALUE,
+    ): File? {
         attachment.path
             ?.let { File(it) }
             ?.takeIf { it.exists() }
@@ -30,6 +36,7 @@ class RemoteFiles(
         if (!attachment.remote) return null
         val cached = File(dir, attachment.id)
         if (cached.exists()) return cached
+        if (attachment.sizeBytes > fetchUpTo) return null
         val server = api() ?: return null
         return lock.withLock {
             if (cached.exists()) return@withLock cached

@@ -22,6 +22,7 @@ object Tokens {
     val spacingLg = 24.dp
     val spacingXl = 40.dp
     val thumbnail = 72.dp
+    val cardThumbnail = 56.dp
     val roundedSm = 4.dp
     val roundedMd = 8.dp
     val minTouch = 48.dp

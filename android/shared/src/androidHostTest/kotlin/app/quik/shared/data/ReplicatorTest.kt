@@ -175,6 +175,31 @@ class ReplicatorTest {
         }
 
     @Test
+    fun theStandingSaysWhetherAMemoReachedTheServer() =
+        runBlocking {
+            val other = memos.capture("別のメモ", EntryPoint.APP, null, emptyList())
+            server.failure = ApiFailure.OFFLINE
+            val id = memos.capture("買う", EntryPoint.APP, null, emptyList())
+            replicator.flush()
+            assertEquals(Standing.WAITING, replicator.standing(listOf(id)))
+
+            configured = false
+            assertEquals(Standing.NOT_CONFIGURED, replicator.standing(listOf(id)))
+
+            configured = true
+            server.failure = null
+            replicator.flush()
+            assertEquals(Standing.SENT, replicator.standing(listOf(id, other)))
+
+            server.refused += "editMemo"
+            memos.updateBody(id, "牛乳を買う")
+            replicator.flush()
+            assertEquals(Standing.REFUSED, replicator.standing(listOf(id)))
+            assertEquals(Standing.SENT, replicator.standing(listOf(other)))
+            assertEquals(Standing.GONE, replicator.standing(listOf("never-saved")))
+        }
+
+    @Test
     fun whileOfflineChangesWaitOnTheDeviceAndGoOutInOrderLater() =
         runBlocking {
             server.failure = ApiFailure.OFFLINE

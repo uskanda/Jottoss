@@ -80,6 +80,24 @@ sealed interface FlushOutcome {
     ) : FlushOutcome
 }
 
+/** Where the changes to some memos or tasks stand after a send ([Replicator.standing]). */
+enum class Standing {
+    /** The server has every change. */
+    SENT,
+
+    /** A change waits on the device, to be sent when the server can be reached. */
+    WAITING,
+
+    /** The server refused a change; it stays on the device, marked failed. */
+    REFUSED,
+
+    /** No server is set up, so the changes wait on the device. */
+    NOT_CONFIGURED,
+
+    /** Nothing waits, but none of them is on the device either: the server had deleted them while they were sent. */
+    GONE,
+}
+
 /**
  * Keeps the device's copy of memos and tasks in line with the server, which holds them (docs/android.md,
  * "データの置き場所"). Changes made here go into the outbox first and are sent in order by [flush]; when the server
@@ -121,6 +139,18 @@ class Replicator(
     ) = db.inTransaction {
         apply()
         db.outboxDao().insert(OutboxEntity(kind = kind, targetId = targetId, payload = payload, createdAt = clock.nowMillis()))
+    }
+
+    /** Where the changes to [targetIds] stand: what is left of them in the outbox, and whether a server is set up. */
+    suspend fun standing(targetIds: Collection<String>): Standing {
+        val left = db.outboxDao().all().filter { it.targetId in targetIds }
+        return when {
+            left.isEmpty() && targetIds.none { db.memoDao().getMemo(it) != null || db.taskDao().get(it) != null } -> Standing.GONE
+            left.isEmpty() -> Standing.SENT
+            left.any { it.failed } -> Standing.REFUSED
+            api() == null -> Standing.NOT_CONFIGURED
+            else -> Standing.WAITING
+        }
     }
 
     /** Sends the changes in the outbox in order, until one fails in a way that may pass later. */
