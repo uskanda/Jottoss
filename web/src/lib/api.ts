@@ -1,6 +1,7 @@
 import type {
   Bookmark,
   BookmarkList,
+  LibrarySort,
   Media,
   MediaKind,
   MediaList,
@@ -60,9 +61,13 @@ async function send<T>(method: string, path: string, { type, body }: { type?: st
 
 export type TaskQuery = { status?: TaskStatus; project?: string; q?: string };
 
-/** 一覧の絞り込み。cursor は前の応答の nextCursor で、その続きを読む。limit は1回に読む件数（200まで）。 */
-export type MediaQuery = { q?: string; tag?: string; kind?: MediaKind; memoId?: string; cursor?: string; limit?: number };
-export type BookmarkQuery = { q?: string; tag?: string; memoId?: string; cursor?: string; limit?: number };
+/**
+ * 一覧の絞り込みと並び。cursor は前の応答の nextCursor で、その続きを読む。limit は1回に読む件数（200まで）。
+ * sort を省くと新しい順になる。続きを読むときは、前と同じ sort を渡す。
+ */
+type ListQuery = { q?: string; tag?: string; memoId?: string; sort?: LibrarySort; cursor?: string; limit?: number };
+export type MediaQuery = ListQuery & { kind?: MediaKind };
+export type BookmarkQuery = ListQuery;
 
 function query(params: Record<string, string | undefined>): string {
   const entries = Object.entries(params).filter((e): e is [string, string] => e[1] !== undefined);
