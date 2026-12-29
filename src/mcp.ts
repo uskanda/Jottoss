@@ -19,7 +19,8 @@ const INSTRUCTIONS = `Jottoss は、続けることを最優先にした本人�
 - 7日間触らなかったタスクは、毎日の処理で自動的に「寝かせ」（dormant）になる。寝かせにする操作は無い。
 - 週次レビューでは、寝かせ・いつかのタスクを「続ける」「いつか」「捨てる」に仕分ける。捨てることは成功として扱う。
 - 繰り返しは recurrence で指定する。完了にすると次の回のタスクができ、応答の next に入る。次の回は、その日が来るまで今やるに出ない（list_tasks の upcoming で見られる）。
-- 繰り返しのタスクを捨てると、繰り返しも終わる。
+- 繰り返しのタスクを捨てると、繰り返しも終わる。やらなかった回は、完了にせず skip_occurrence で飛ばす。
+- 繰り返さないタスクにも、今やるに出す日（show_from）を付けられる。その日までは今やるに出ず、寝かせの7日もその日から数える。
 - タグは suggest_tags で提案できる。承認と却下は本人がアプリで行う。
 - タスクの id は、完全な id か末尾6文字で指定できる。プロジェクトは名前か、1つに決まる名前の一部で指定できる。
 
@@ -155,14 +156,14 @@ export function mcpServer(api: CallApi): McpServer {
     {
       title: "タスクの一覧",
       description:
-        "タスクを一覧する。何も指定しなければ今やるもの（active）だけを返す。繰り返しの、まだ日付が来ていない回は含まず、upcoming_count に件数だけを返す。query・project・tag・suggested のどれかを指定すると、状態に関係なく探す。",
+        "タスクを一覧する。何も指定しなければ今やるもの（active）だけを返す。出す日がまだ来ていないもの（繰り返しの先の回と、show_from を付けたタスク）は含まず、upcoming_count に件数だけを返す。query・project・tag・suggested のどれかを指定すると、状態に関係なく探す。",
       inputSchema: z.object({
         status: z.enum([...TASK_STATUSES, "all"]).optional().describe("状態で絞る。all は全状態"),
         query: z.string().optional().describe("タイトルに含まれる語"),
         project: z.string().optional().describe("プロジェクトの名前。none は未分類"),
         tag: z.string().optional().describe("タグの名前"),
         suggested: z.boolean().optional().describe("true なら承認待ちのタグの提案があるものだけ"),
-        upcoming: z.boolean().optional().describe("true なら、まだ今やるに出ていない繰り返しの回だけを、出る日の順に返す"),
+        upcoming: z.boolean().optional().describe("true なら、まだ今やるに出ていないものだけを、出る日の順に返す"),
       }),
       annotations: readOnly,
     },
@@ -200,6 +201,7 @@ export function mcpServer(api: CallApi): McpServer {
         memo: z.string().optional(),
         hard_due: DATE.optional().describe("本当の締切。YYYY-MM-DD"),
         soft_target: DATE.optional().describe("目安の日。YYYY-MM-DD"),
+        show_from: DATE.optional().describe("今やるに出す日。その日までは今やるに出ない。hard_due より後にはできない。繰り返しには使えない（recurrence.lead_days で決める）"),
         project: z.string().optional().describe("プロジェクトの名前"),
         tags: z.array(z.string()).optional().describe("タグの名前。本人が言ったときだけ付ける"),
         recurrence: RECURRENCE.optional(),
@@ -225,6 +227,7 @@ export function mcpServer(api: CallApi): McpServer {
         memo: z.string().nullable().optional(),
         hard_due: DATE.nullable().optional(),
         soft_target: DATE.nullable().optional(),
+        show_from: DATE.nullable().optional().describe("今やるに出す日。null でいつも出す。繰り返しのタスクには使えない"),
         project: z.string().nullable().optional().describe("プロジェクトの名前。null で未分類にする"),
         tags: z.array(z.string()).optional(),
         recurrence: RECURRENCE.nullable().optional().describe("繰り返しの規則。null で繰り返しをやめる"),
@@ -239,6 +242,20 @@ export function mcpServer(api: CallApi): McpServer {
       const { task, next } = await request("PATCH", `/api/tasks/${await taskId(id)}`, change);
       return { ...(await presentOne(task)), next: next && (await presentOne(next)).task };
     }),
+  );
+
+  server.registerTool(
+    "skip_occurrence",
+    {
+      title: "繰り返しのこの回を飛ばす",
+      description:
+        "繰り返しのタスクの、この回を飛ばす。完了の記録は作らず、同じタスクの日付を次の回へ進める。やらなかった回を完了にしないために使う。undo を true にすると、直前に飛ばしたのを元に戻す（飛ばした後に日付を変えていると戻せない）。最後の回は飛ばせない。",
+      inputSchema: z.object({ id: TASK_ID, undo: z.boolean().optional().describe("true なら、直前に飛ばしたのを戻す") }),
+      annotations: writes,
+    },
+    tool(async ({ id, undo }: { id: string; undo?: boolean }) =>
+      presentOne((await request("POST", `/api/tasks/${await taskId(id)}/skip`, undo ? { undo: true } : {})).task),
+    ),
   );
 
   server.registerTool(

@@ -213,7 +213,7 @@ export type ListFilter = {
   project: string | null;
   tag: string | null;
   suggested: boolean;
-  /** 繰り返しの出す日で絞る。shown は今やるに出ている回、upcoming は出す前の回だけにする。 */
+  /** 出す日で絞る。shown は今やるに出ているもの、upcoming は出す前のものだけにする。 */
   timing: "shown" | "upcoming" | null;
   /** true なら、次の回ができた完了済みの回を除く。同じ名前の行が並ぶのを避けるため。 */
   latestOnly: boolean;
@@ -265,7 +265,7 @@ export async function countTasks(db: D1Database, status: TaskStatus): Promise<nu
   return row?.n ?? 0;
 }
 
-/** 今やるに出す日がまだ来ていない、繰り返しの回の件数。 */
+/** 今やるに出す日がまだ来ていないタスクの件数。 */
 export async function countUpcoming(db: D1Database, now: Date): Promise<number> {
   const n = await db
     .prepare("SELECT count(*) AS n FROM task WHERE status = 'active' AND show_from > ?")
@@ -407,6 +407,57 @@ export async function updateTask(
   if (change.status !== undefined && results.at(-1)?.meta.changes === 0) return null;
   const [updated, next] = await Promise.all([getTask(db, task.id), nextId ? getTask(db, nextId) : null]);
   return updated && { task: updated, next };
+}
+
+/** 飛ばすときに動かす列。 */
+const SKIP_COLUMNS = ["hard_due", "soft_target", "occurs_on", "show_from"] as const;
+
+/** 日付を書き換え、その前後を edited の出来事に残す。本人の操作でだけ last_touched_at を進める。 */
+function rescheduleStatements(db: D1Database, task: Task, to: Pick<Schedule, (typeof SKIP_COLUMNS)[number]>, mark: string, now: Date, operator: Operator) {
+  const at = now.toISOString();
+  const changes: Changes = { [mark]: { from: task.occurs_on, to: to.occurs_on } };
+  for (const key of SKIP_COLUMNS) if (task[key] !== to[key]) changes[key] = { from: task[key], to: to[key] };
+  return [
+    db
+      .prepare(
+        `UPDATE task SET ${SKIP_COLUMNS.map((c) => `${c} = ?, `).join("")}last_touched_at = COALESCE(?, last_touched_at), updated_at = ? WHERE id = ?`,
+      )
+      .bind(...SKIP_COLUMNS.map((c) => to[c]), operator === "user" ? at : null, at, task.id),
+    eventStatement(db, { kind: "edited", task_id: task.id, at, actor: operator, changes }),
+  ];
+}
+
+/**
+ * 繰り返しのこの回を飛ばす。完了の記録は作らず、同じタスクの日付を次の回へ進める。
+ * 次の回が無い（終了日を過ぎる）ときは null を返す。
+ */
+export async function skipOccurrence(db: D1Database, task: Task, now: Date, operator: Operator = "user"): Promise<Task | null> {
+  const next = nextSchedule(task, tokyoDate(now));
+  if (!next) return null;
+  await db.batch(rescheduleStatements(db, task, next, "skipped", now, operator));
+  return getTask(db, task.id);
+}
+
+/**
+ * 飛ばしたのを元に戻す。そのタスクの最後の出来事が「飛ばす」で、日付がその後のままのときだけ戻せる。
+ * 戻せなければ null を返す。
+ */
+export async function unskipOccurrence(db: D1Database, task: Task, now: Date, operator: Operator = "user"): Promise<Task | null> {
+  const last = await db
+    .prepare("SELECT kind, changes FROM task_event WHERE task_id = ? AND kind <> 'presented' ORDER BY at DESC, rowid DESC LIMIT 1")
+    .bind(task.id)
+    .first<{ kind: string; changes: string | null }>();
+  const changes = last?.kind === "edited" && last.changes ? (JSON.parse(last.changes) as Changes) : null;
+  if (!changes?.skipped) return null;
+  const before = { ...task, occurs_on: changes.skipped.from as string | null };
+  for (const key of SKIP_COLUMNS) {
+    const change = key === "occurs_on" ? changes.skipped : changes[key];
+    if (!change) continue;
+    if (task[key] !== change.to) return null;
+    before[key] = change.from as string | null;
+  }
+  await db.batch(rescheduleStatements(db, task, before, "unskipped", now, operator));
+  return getTask(db, task.id);
 }
 
 /** 承認待ちの提案を置き換える。本人の操作ではないので、イベントも last_touched_at も書かない。 */

@@ -47,6 +47,7 @@ it.each(["legacy", "modern"] as const)("Claude は MCP（%s）でタスクを入
       "list_tasks",
       "memo_to_task",
       "search",
+      "skip_occurrence",
       "sort_review_task",
       "suggest_tags",
       "update_task",
@@ -213,4 +214,17 @@ it("Claude は MCP で、週ごとの統計と、自分の操作の記録を読�
   expect(events.map((e: Json) => e.kind)).toEqual(["edited", "created"]);
   expect(events[0].changes).toEqual({ title: { from: "Claude が入れたもの", to: "Claude が直したもの" } });
   expect((await call("list_events", { task: mine.id.slice(-6) })).data.events).toMatchObject([{ kind: "created", actor: "user" }]);
+});
+
+it("Claude は MCP で、繰り返しの回を飛ばし、元に戻せる", async () => {
+  const jt = jottoss("2026-12-01T01:00:00Z");
+  const { call } = await connect(jt);
+  const task = (await call("add_task", { title: "燃えるごみ", recurrence: { unit: "week", weekdays: [4] }, show_from: undefined })).data.task;
+
+  expect((await call("skip_occurrence", { id: task.id.slice(-6) })).data.task.soft_target).toBe("2026-12-10");
+  expect((await call("skip_occurrence", { id: task.id, undo: true })).data.task.soft_target).toBe("2026-12-03");
+  const once = (await call("add_task", { title: "年賀状を出す", show_from: "2026-12-20" })).data.task;
+  expect(once.show_from).toBe("2026-12-20");
+  expect((await call("skip_occurrence", { id: once.id })).isError).toBe(true);
+  expect((await call("update_task", { id: once.id, show_from: null })).data.task.show_from).toBeNull();
 });

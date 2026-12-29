@@ -33,7 +33,9 @@ import {
   getTask,
   listTasks,
   resolveSuggestion,
+  skipOccurrence,
   suggestTags,
+  unskipOccurrence,
   updateTask,
   type ListFilter,
   type TaskChange,
@@ -109,7 +111,7 @@ export function createApp(deps: Deps) {
     if (sent) return c.json({ task: sent });
     const now = deps.now();
     if (await missingProject(c.env.DB, parsed.fields.project_id, now)) return c.json({ error: NO_PROJECT }, 400);
-    const schedule = planSchedule(NO_SCHEDULE, { ...parsed.fields, recurrence: parsed.recurrence }, tokyoDate(now));
+    const schedule = planSchedule(NO_SCHEDULE, { ...parsed.fields, recurrence: parsed.recurrence, show_from: parsed.show_from }, tokyoDate(now));
     if (typeof schedule === "string") return c.json({ error: schedule }, 400);
     const task = await createTask(c.env.DB, parsed.fields, schedule, parsed.tags, now, parsed.id, null, operator(c));
     // 本人がタグを付けて入れたものは、整理が済んでいるので提案しない。
@@ -143,10 +145,10 @@ export function createApp(deps: Deps) {
     if (!task) return c.json({ error: NO_TASK }, 404);
     const now = deps.now();
     if (await missingProject(c.env.DB, change.fields.project_id, now)) return c.json({ error: NO_PROJECT }, 400);
-    const { recurrence, ...rest } = change;
+    const { recurrence, show_from, ...rest } = change;
     const { hard_due, soft_target } = change.fields;
-    if (recurrence !== undefined || hard_due !== undefined || soft_target !== undefined) {
-      const schedule = planSchedule(task, { hard_due, soft_target, recurrence }, await earliestDate(c.env.DB, task, now));
+    if (recurrence !== undefined || hard_due !== undefined || soft_target !== undefined || show_from !== undefined) {
+      const schedule = planSchedule(task, { hard_due, soft_target, recurrence, show_from }, await earliestDate(c.env.DB, task, now));
       if (typeof schedule === "string") return c.json({ error: schedule }, 400);
       rest.schedule = schedule;
     }
@@ -160,6 +162,24 @@ export function createApp(deps: Deps) {
     syncLater(c, task.id);
     if (updated.next?.hard_due) syncLater(c, updated.next.id);
     return c.json(updated);
+  });
+
+  // 繰り返しの「この回を飛ばす」。完了の記録は作らず、日付を次の回へ進める。undo が true なら、直前に飛ばしたのを戻す。
+  app.post("/api/tasks/:id/skip", async (c) => {
+    const { undo } = await readJson(c.req.raw);
+    if (undo !== undefined && typeof undo !== "boolean") return c.json({ error: "undo は true か false にする" }, 400);
+    const task = await getTask(c.env.DB, c.req.param("id"));
+    if (!task) return c.json({ error: NO_TASK }, 404);
+    if (!task.recurrence) return c.json({ error: "繰り返しのタスクではないので、飛ばせない" }, 409);
+    if (task.status === "done" || task.status === "dropped") return c.json({ error: `${task.status} のタスクは飛ばせない。先に今やるに戻す` }, 409);
+    const now = deps.now();
+    const moved = undo ? await unskipOccurrence(c.env.DB, task, now, operator(c)) : await skipOccurrence(c.env.DB, task, now, operator(c));
+    if (!moved) {
+      const error = undo ? "飛ばした後に変わっているので、元に戻せない" : "これが最後の回なので、飛ばせない。完了にするか、捨てる";
+      return c.json({ error }, 409);
+    }
+    syncLater(c, task.id);
+    return c.json({ task: moved });
   });
 
   // 提案は外のエージェントや LLM が送る。承認待ちの提案を、渡した集合に置き換える。
@@ -427,7 +447,7 @@ async function missingProject(db: D1Database, id: string | null | undefined, now
 
 /**
  * 既定は、今やるに出ている active。q・project・tag・suggested のどれかがあれば状態に関係なく探す。status=all は全状態。
- * status=active も、出す日が来ていない繰り返しの回を含まない。upcoming=1 は、その回だけを出す日の順に返す。
+ * status=active も、出す日が来ていないもの（繰り返しの先の回と、出す日を決めたタスク）を含まない。upcoming=1 は、それだけを出す日の順に返す。
  */
 function parseListFilter(query: Record<string, string | undefined>): ListFilter | string {
   const rest = {
@@ -521,15 +541,18 @@ function parseFields(body: Body): Partial<TaskFields> | string {
 
 const ULID = /^[0-9A-HJKMNP-TV-Z]{26}$/;
 
-/** recurrence は読んだだけの規則。省いた項目と日付は planSchedule が決める。 */
-type RecurrenceChange = { recurrence?: RecurrenceInput | null };
+/**
+ * recurrence は読んだだけの規則。省いた項目と日付は planSchedule が決める。
+ * show_from は、繰り返さないタスクの今やるに出す日。
+ */
+type RecurrenceChange = { recurrence?: RecurrenceInput | null; show_from?: string | null };
 
 function parseNewTask(body: Body): ({ fields: TaskFields; tags: string[]; id?: string } & RecurrenceChange) | string {
   if (body.id !== undefined && (typeof body.id !== "string" || !ULID.test(body.id))) return "id は ULID で指定する";
   const change = parseTaskChange({ ...body, status: undefined, title: body.title ?? "" });
   if (typeof change === "string") return change;
   const fields = { memo: null, hard_due: null, soft_target: null, project_id: null, ...change.fields };
-  return { fields: { ...fields, title: fields.title! }, tags: change.tags ?? [], id: body.id, recurrence: change.recurrence };
+  return { fields: { ...fields, title: fields.title! }, tags: change.tags ?? [], id: body.id, recurrence: change.recurrence, show_from: change.show_from };
 }
 
 function parseTaskChange(body: Body): (TaskChange & RecurrenceChange) | string {
@@ -541,13 +564,19 @@ function parseTaskChange(body: Body): (TaskChange & RecurrenceChange) | string {
     if (typeof recurrence === "string") return recurrence;
     change.recurrence = recurrence;
   }
+  if (body.show_from !== undefined) {
+    const date = parseDate(body.show_from);
+    if (date === undefined) return "show_from は YYYY-MM-DD か null で指定する";
+    change.show_from = date;
+  }
   if ("tags" in body) {
     const tags = parseTags(body.tags);
     if (!tags) return TAGS_ERROR;
     change.tags = tags;
   }
   if (body.status === undefined) {
-    return Object.keys(fields).length > 0 || change.tags || change.recurrence !== undefined ? change : "変更する項目が無い";
+    const some = Object.keys(fields).length > 0 || change.tags || change.recurrence !== undefined || change.show_from !== undefined;
+    return some ? change : "変更する項目が無い";
   }
   if (!isTaskStatus(body.status)) return `status が不正である: ${String(body.status)}`;
   return { ...change, status: body.status };

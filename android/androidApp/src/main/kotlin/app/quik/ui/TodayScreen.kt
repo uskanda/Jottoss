@@ -144,7 +144,7 @@ fun TodayScreen(nav: Navigator) {
                             modifier = Modifier.semantics { stateDescription = if (showUpcoming) "開いている" else "閉じている" },
                         ) {
                             Text(
-                                "これから出る繰り返し ${state.upcoming.size}件 ${if (showUpcoming) "▴" else "▾"}",
+                                "これから出るもの ${state.upcoming.size}件 ${if (showUpcoming) "▴" else "▾"}",
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }

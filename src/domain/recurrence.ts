@@ -198,18 +198,28 @@ function showFrom(rule: Recurrence, hard_due: string | null, soft_target: string
  * recurrence を省くと今の規則を残し、null なら外す。
  * 日付の無いタスクに規則を付けると、今日以降の最初の回の日付を入れる。日付を両方外すと、規則も外れる。
  * 日付を渡さずに規則だけを変えると、合わなくなった日付を規則に合う日へ動かす。
+ * show_from は、繰り返さないタスクの今やるに出す日。省くと今の値を残し、null なら外す。ハード期限より後にはできない。
  * earliest は、日付を選ぶときの最初の日。ふだんは今日で、前の回があれば、その回より後の日になる。
  */
 export function planSchedule(
   current: Schedule,
-  change: { hard_due?: string | null; soft_target?: string | null; recurrence?: RecurrenceInput | null },
+  change: { hard_due?: string | null; soft_target?: string | null; recurrence?: RecurrenceInput | null; show_from?: string | null },
   earliest: string,
 ): Schedule | string {
   const dates = {
     hard_due: change.hard_due === undefined ? current.hard_due : change.hard_due,
     soft_target: change.soft_target === undefined ? current.soft_target : change.soft_target,
   };
-  const once: Schedule = { ...dates, recurrence: null, occurs_on: null, show_from: null };
+  const repeats = change.recurrence ? true : change.recurrence === null ? false : Boolean(current.recurrence && (dates.hard_due || dates.soft_target));
+  if (repeats && change.show_from) return "繰り返しのタスクの出す日は、recurrence.lead_days で決める";
+  // 繰り返さないタスクの出す日は、本人が決める。繰り返しを外したタスクは、いつも出す。
+  let shown = change.show_from === undefined ? (current.recurrence ? null : current.show_from) : change.show_from;
+  if (shown && dates.hard_due && shown > dates.hard_due) {
+    if (change.show_from) return `今やるに出す日（${shown}）は、ハード期限（${dates.hard_due}）より後にできない`;
+    // 期限を前に動かして、出す日が期限を過ぎたら、出す日を外す。
+    shown = null;
+  }
+  const once: Schedule = { ...dates, recurrence: null, occurs_on: null, show_from: shown };
   if (change.recurrence) {
     const input = change.recurrence;
     const field = input.date_field ?? (dates.hard_due ? "hard_due" : "soft_target");

@@ -64,6 +64,11 @@ function what(e: LoggedEvent): string {
   if (e.kind === "created") return "投入";
   if (e.kind === "presented") return "レビューに出した";
   if (e.kind === "status_changed") return `${STATUS[e.from_status ?? ""] ?? e.from_status} → ${STATUS[e.to_status ?? ""] ?? e.to_status}`;
+  // 飛ばすと日付がまとめて動く。回の日付の前後だけを出す。
+  for (const [key, label] of [["skipped", "この回を飛ばした"], ["unskipped", "飛ばしたのを戻した"]] as const) {
+    const moved = e.changes?.[key];
+    if (moved) return `${label}（${shown(moved.from)} → ${shown(moved.to)}）`;
+  }
   const changes = Object.entries(e.changes ?? {}).map(([key, { from, to }]) => `${FIELD[key] ?? key}: ${shown(from)} → ${shown(to)}`);
   return changes.length > 0 ? `編集（${changes.join("、")}）` : "編集";
 }

@@ -32,20 +32,22 @@ type Memo = {
 };
 
 const USAGE = `使い方:
-  jt add <タイトル> [--due 日付] [--soft 日付] [--project 名前] [--tag 名前]...
-                       投入する（--due はハード期限、--soft は目安。日付は YYYY-MM-DD）
+  jt add <タイトル> [--due 日付] [--soft 日付] [--show 日付] [--project 名前] [--tag 名前]...
+                       投入する（--due はハード期限、--soft は目安。日付は YYYY-MM-DD。
+                       --show は今やるに出す日で、その日まで一覧に出ない。繰り返しには使えない）
          [--repeat 規則] [--hard|--soft-date] [--until 日付] [--from 日付] [--lead 日数]
                        繰り返しにする（下の「繰り返し」を見る）
   jt ls [--all|--upcoming] [--project 名前|none] [--tag 名前] [--suggested]
                        active の一覧（--all は全状態。絞り込むと全状態から探す。
-                       --suggested は承認待ちの提案があるもの。--upcoming は繰り返しの、これから出る回）
+                       --suggested は承認待ちの提案があるもの。--upcoming は、これから出るもの）
   jt find <語>         状態に関係なくタイトルで探す
-  jt edit <id> [--title 文] [--memo 文] [--due 日付|none] [--soft 日付|none]
+  jt edit <id> [--title 文] [--memo 文] [--due 日付|none] [--soft 日付|none] [--show 日付|none]
                [--project 名前|none] [--tag 名前]... [--no-tags]
                [--repeat 規則|none] [--hard|--soft-date] [--until 日付|none] [--from 日付] [--lead 日数]
                        直す。--tag は付け直しで、書いたタグだけが残る
   jt review            今週のレビュー（続ける / いつか / 捨てる）
   jt done <id>         完了にする。繰り返しなら次の回ができる（id は一覧に出る末尾6文字でよい）
+  jt skip <id> [--undo]  繰り返しのこの回を飛ばす（完了にせず、日付を次の回へ進める。--undo で直前に飛ばしたのを戻す）
   jt drop <id>         捨てる（データは残る。探すと見つかり、jt restore で戻せる）
   jt restore <id>      今やるに戻す（捨てた・完了・寝かせ・いつかから）
   jt project           プロジェクトの一覧（--all はアーカイブも）
@@ -225,7 +227,7 @@ function takeRecurrence(args: string[]): (current: Record<string, unknown> | nul
   };
 }
 
-/** 今やるにまだ出ていない繰り返しなら、出る日を添える。 */
+/** 今やるにまだ出ていないものなら、出る日を添える。 */
 function whenShown(task: Task): string {
   const today = new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Tokyo" });
   return task.show_from && task.show_from > today ? `（${task.show_from} に今やるへ出ます）` : "";
@@ -234,12 +236,13 @@ function whenShown(task: Task): string {
 async function add(config: Config, args: string[]) {
   const hard_due = takeOption(args, "--due");
   const soft_target = takeOption(args, "--soft");
+  const show_from = takeOption(args, "--show");
   const project_id = await takeProject(config, args);
   const tags = takeOptions(args, "--tag");
   const recurrence = takeRecurrence(args)(null);
   const title = args.join(" ").trim();
   if (!title) throw new CliError("タイトルを書く。例: jt add 税金の書類を出す");
-  const { task } = await api<{ task: Task }>(config, "POST", "/api/tasks", { title, hard_due, soft_target, project_id, tags, recurrence });
+  const { task } = await api<{ task: Task }>(config, "POST", "/api/tasks", { title, hard_due, soft_target, show_from, project_id, tags, recurrence });
   console.log(`入れました: ${line(task)}${whenShown(task)}`);
 }
 
@@ -263,12 +266,12 @@ async function ls(config: Config, args: string[]) {
     `/api/tasks?${query}`,
   );
   if (upcoming) {
-    console.log(tasks.length > 0 ? tasks.map((t) => `${line(t)}${whenShown(t)}`).join("\n") : "これから出る回はありません。");
+    console.log(tasks.length > 0 ? tasks.map((t) => `${line(t)}${whenShown(t)}`).join("\n") : "これから出るものはありません。");
     return;
   }
   const empty = narrowed ? "当てはまるタスクはありません。" : all ? "タスクはまだありません。" : "今やるものはありません。";
   console.log(tasks.length > 0 ? tasks.map(line).join("\n") : empty);
-  if (!all && !narrowed && upcoming_count > 0) console.log(`\nこれから出る繰り返し ${upcoming_count}件（jt ls --upcoming で見る）`);
+  if (!all && !narrowed && upcoming_count > 0) console.log(`\nこれから出るもの ${upcoming_count}件（jt ls --upcoming で見る）`);
   if (!all && !narrowed && dormant_count > 0) console.log(`\n寝かせ ${dormant_count}件（jt ls --all で全部を見る）`);
 }
 
@@ -286,6 +289,15 @@ async function done(config: Config, args: string[]) {
   console.log(`完了にしました: ${line(updated)}`);
   if (next) console.log(`次の回: ${line(next)}${whenShown(next)}`);
   else if (updated.recurrence) console.log("終了日になったので、繰り返しはこれで終わりです。");
+}
+
+async function skip(config: Config, args: string[]) {
+  const undo = takeFlag(args, "--undo");
+  const task = await resolveTask(config, args[0]);
+  const { task: moved } = await api<{ task: Task }>(config, "POST", `/api/tasks/${task.id}/skip`, undo ? { undo: true } : {});
+  await loadProjects(config);
+  console.log(`${undo ? "飛ばしたのを戻しました" : "この回を飛ばしました"}: ${line(moved)}${whenShown(moved)}`);
+  if (!undo) console.log(`元に戻すには: jt skip ${shortId(moved.id)} --undo`);
 }
 
 async function drop(config: Config, args: string[]) {
@@ -308,6 +320,7 @@ async function edit(config: Config, args: string[]) {
     memo: dateOrNone(takeOption(args, "--memo")),
     hard_due: dateOrNone(takeOption(args, "--due")),
     soft_target: dateOrNone(takeOption(args, "--soft")),
+    show_from: dateOrNone(takeOption(args, "--show")),
     project_id: await takeProject(config, args),
   };
   const tags = takeOptions(args, "--tag");
@@ -571,6 +584,7 @@ async function main(argv: string[]) {
     edit,
     review,
     done,
+    skip,
     drop,
     restore,
     project,

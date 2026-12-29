@@ -52,5 +52,9 @@ test("操作記録の行は、東京の時刻・行為者・id の末尾・タ�
     eventLine(event({ kind: "edited", changes: { hard_due: { from: null, to: "2027-03-15" }, tags: { from: [], to: ["お金"] } } })),
     "2026-12-30 01:05  本人  tva1b2  書類を出す  編集（期限: なし → 2027-03-15、タグ: なし → #お金）",
   );
+  assert.equal(
+    eventLine(event({ kind: "edited", changes: { skipped: { from: "2026-12-03", to: "2026-12-10" }, soft_target: { from: "2026-12-03", to: "2026-12-10" } } })),
+    "2026-12-30 01:05  本人  tva1b2  書類を出す  この回を飛ばした（2026-12-03 → 2026-12-10）",
+  );
   assert.equal(eventLine(event({ kind: "edited" })), "2026-12-30 01:05  本人  tva1b2  書類を出す  編集");
 });
