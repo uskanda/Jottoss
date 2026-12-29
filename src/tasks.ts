@@ -1,4 +1,5 @@
 import { newId } from "./domain/id";
+import { nextSchedule, recurrenceLabel, type Recurrence, type Schedule } from "./domain/recurrence";
 import {
   planMove,
   type Actor,
@@ -9,6 +10,7 @@ import {
   type TaskFields,
   type TaskStatus,
 } from "./domain/task";
+import { tokyoDate } from "./domain/time";
 import { acceptStatement, dismissStatements, retagStatements, suggestStatements, sweepStatement, tagsColumn } from "./tags";
 
 export type TaskEvent = { task_id: string; at: string; actor: Actor } & (
@@ -63,14 +65,40 @@ function touches(move: Move): boolean {
   return move.actor === "user" || (move.actor === "claude" && move.to === "active");
 }
 
-/** タスクを読む SELECT。tags と suggested_tags はタグの名前の JSON 配列で、toTask で配列に直す。 */
+/** タスクを読む SELECT。tags・suggested_tags・recurrence は JSON の文字列で、toTask で値に直す。 */
 export const TASK_COLUMNS = `task.*, ${tagsColumn("task")} AS tags, ${tagsColumn("task", "suggested")} AS suggested_tags`;
 
-type TagLists = "tags" | "suggested_tags";
-export type TaskRow = Omit<Task, TagLists> & Record<TagLists, string>;
+type Encoded = "tags" | "suggested_tags" | "recurrence" | "recurrence_label";
+export type TaskRow = Omit<Task, Encoded> & { tags: string; suggested_tags: string; recurrence: string | null };
 
-export function toTask<R extends TaskRow>(row: R): Omit<R, TagLists> & Record<TagLists, string[]> {
-  return { ...row, tags: JSON.parse(row.tags) as string[], suggested_tags: JSON.parse(row.suggested_tags) as string[] };
+export function toTask<R extends TaskRow>(row: R): Omit<R, Encoded> & Pick<Task, Encoded> {
+  const recurrence = row.recurrence === null ? null : (JSON.parse(row.recurrence) as Recurrence);
+  return {
+    ...row,
+    tags: JSON.parse(row.tags) as string[],
+    suggested_tags: JSON.parse(row.suggested_tags) as string[],
+    recurrence,
+    recurrence_label: recurrence && recurrenceLabel(recurrence),
+  };
+}
+
+/** 繰り返しに関わる列を、task に書く値にする。 */
+function scheduleColumns(s: Schedule): Record<keyof Schedule, string | null> {
+  return {
+    hard_due: s.hard_due,
+    soft_target: s.soft_target,
+    recurrence: s.recurrence && JSON.stringify(s.recurrence),
+    occurs_on: s.occurs_on,
+    show_from: s.show_from,
+  };
+}
+
+/** task に1行を足す。guard を渡すと、その条件を満たすときだけ足す。 */
+function insertTask(db: D1Database, columns: Record<string, string | null>, guard: Guard = { where: "1", params: [] }) {
+  const names = Object.keys(columns);
+  return db
+    .prepare(`INSERT INTO task (${names.join(", ")}) SELECT ${names.map(() => "?").join(", ")} WHERE ${guard.where}`)
+    .bind(...Object.values(columns), ...guard.params);
 }
 
 /**
@@ -80,7 +108,8 @@ export function toTask<R extends TaskRow>(row: R): Omit<R, TagLists> & Record<Ta
  */
 export async function createTask(
   db: D1Database,
-  fields: TaskFields,
+  fields: Omit<TaskFields, keyof Schedule>,
+  schedule: Schedule,
   tags: string[],
   now: Date,
   id = newId(now),
@@ -89,11 +118,18 @@ export async function createTask(
 ): Promise<Task> {
   const at = now.toISOString();
   await db.batch([
-    db
-      .prepare(
-        "INSERT INTO task (id, title, memo, status, hard_due, soft_target, project_id, source_memo_id, last_touched_at, created_at, updated_at) VALUES (?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?)",
-      )
-      .bind(id, fields.title, fields.memo, fields.hard_due, fields.soft_target, fields.project_id, sourceMemoId, at, at, at),
+    insertTask(db, {
+      id,
+      title: fields.title,
+      memo: fields.memo,
+      status: "active",
+      project_id: fields.project_id,
+      source_memo_id: sourceMemoId,
+      ...scheduleColumns(schedule),
+      last_touched_at: at,
+      created_at: at,
+      updated_at: at,
+    }),
     eventStatement(db, { kind: "created", task_id: id, at, actor: operator }),
     ...retagStatements(db, "task", id, tags, now),
   ]);
@@ -127,13 +163,16 @@ export async function findTaskFromMemo(db: D1Database, memoId: string): Promise<
  * カレンダーの予定は、呼ぶ側が先に Google から消しておく。
  */
 export async function deleteTask(db: D1Database, id: string): Promise<void> {
-  await db.batch([
+  await db.batch([...deleteStatements(db, id), sweepStatement(db)]);
+}
+
+function deleteStatements(db: D1Database, id: string): D1PreparedStatement[] {
+  return [
     db.prepare("DELETE FROM task_tag WHERE task_id = ?").bind(id),
     db.prepare("DELETE FROM task_event WHERE task_id = ?").bind(id),
     db.prepare("DELETE FROM calendar_link WHERE task_id = ?").bind(id),
     db.prepare("DELETE FROM task WHERE id = ?").bind(id),
-    sweepStatement(db),
-  ]);
+  ];
 }
 
 /**
@@ -146,9 +185,13 @@ export type ListFilter = {
   project: string | null;
   tag: string | null;
   suggested: boolean;
+  /** 繰り返しの出す日で絞る。shown は今やるに出ている回、upcoming は出す前の回だけにする。 */
+  timing: "shown" | "upcoming" | null;
+  /** true なら、次の回ができた完了済みの回を除く。同じ名前の行が並ぶのを避けるため。 */
+  latestOnly: boolean;
 };
 
-export async function listTasks(db: D1Database, filter: ListFilter): Promise<Task[]> {
+export async function listTasks(db: D1Database, filter: ListFilter, now: Date): Promise<Task[]> {
   const where = ["1 = 1"];
   const params: string[] = [];
   if (filter.status) {
@@ -174,8 +217,16 @@ export async function listTasks(db: D1Database, filter: ListFilter): Promise<Tas
   if (filter.suggested) {
     where.push("EXISTS (SELECT 1 FROM task_tag l WHERE l.task_id = task.id AND l.state = 'suggested')");
   }
+  if (filter.timing) {
+    where.push(filter.timing === "shown" ? "(show_from IS NULL OR show_from <= ?)" : "show_from > ?");
+    params.push(tokyoDate(now));
+  }
+  if (filter.latestOnly) {
+    where.push("NOT (status = 'done' AND EXISTS (SELECT 1 FROM task n WHERE n.previous_task_id = task.id))");
+  }
+  const order = filter.timing === "upcoming" ? "show_from, id" : "created_at DESC, id DESC";
   const { results } = await db
-    .prepare(`SELECT ${TASK_COLUMNS} FROM task WHERE ${where.join(" AND ")} ORDER BY created_at DESC, id DESC`)
+    .prepare(`SELECT ${TASK_COLUMNS} FROM task WHERE ${where.join(" AND ")} ORDER BY ${order}`)
     .bind(...params)
     .all<TaskRow>();
   return results.map(toTask);
@@ -186,17 +237,87 @@ export async function countTasks(db: D1Database, status: TaskStatus): Promise<nu
   return row?.n ?? 0;
 }
 
+/** 今やるに出す日がまだ来ていない、繰り返しの回の件数。 */
+export async function countUpcoming(db: D1Database, now: Date): Promise<number> {
+  const n = await db
+    .prepare("SELECT count(*) AS n FROM task WHERE status = 'active' AND show_from > ?")
+    .bind(tokyoDate(now))
+    .first<number>("n");
+  return n ?? 0;
+}
+
 export async function getTask(db: D1Database, id: string): Promise<Task | null> {
   const row = await db.prepare(`SELECT ${TASK_COLUMNS} FROM task WHERE id = ?`).bind(id).first<TaskRow>();
   return row && toTask(row);
 }
 
-/** tags を渡すと、本人が付けたタグをその集合に置き換える。 */
-export type TaskChange = { fields: Partial<TaskFields>; tags?: string[]; status?: TaskStatus };
+/**
+ * tags を渡すと、本人が付けたタグをその集合に置き換える。
+ * schedule は、日付か繰り返しを変えたときの、変えた後の値（planSchedule が決める）。
+ */
+export type TaskChange = { fields: Partial<TaskFields>; schedule?: Schedule; tags?: string[]; status?: TaskStatus };
+
+/** next は、繰り返しのタスクを完了にしてできた次の回。 */
+export type TaskUpdate = { task: Task; next: Task | null };
+
+/**
+ * 完了したタスクから次の回を作る。done の行を書く前に、まだ完了していないときだけ効くようにする。
+ * タグは、同じ batch で先に付け直したものを写す。
+ */
+function nextTaskStatements(db: D1Database, task: Task, id: string, schedule: Schedule, now: Date, actor: Operator): D1PreparedStatement[] {
+  const at = now.toISOString();
+  const made: Guard = { where: "EXISTS (SELECT 1 FROM task WHERE id = ?)", params: [id] };
+  return [
+    insertTask(
+      db,
+      {
+        id,
+        title: task.title,
+        memo: task.memo,
+        status: "active",
+        project_id: task.project_id,
+        previous_task_id: task.id,
+        ...scheduleColumns(schedule),
+        last_touched_at: at,
+        created_at: at,
+        updated_at: at,
+      },
+      { where: "EXISTS (SELECT 1 FROM task WHERE id = ? AND status = ?)", params: [task.id, task.status] },
+    ),
+    eventStatement(db, { kind: "created", task_id: id, at, actor }, made),
+    db
+      .prepare(
+        `INSERT INTO task_tag (task_id, tag_id, state, source)
+         SELECT ?, tag_id, state, source FROM task_tag WHERE task_id = ? AND state = 'confirmed' AND ${made.where}`,
+      )
+      .bind(id, task.id, ...made.params),
+  ];
+}
+
+/** 完了を取り消すときに扱う次の回。untouched は、できてから何も変わっていないこと。無ければ null。 */
+export async function findNextTask(db: D1Database, task: Task): Promise<{ id: string; untouched: boolean } | null> {
+  const row = await db
+    .prepare("SELECT id, status = 'active' AND updated_at = created_at AS untouched FROM task WHERE previous_task_id = ?")
+    .bind(task.id)
+    .first<{ id: string; untouched: number }>();
+  return row && { id: row.id, untouched: row.untouched === 1 };
+}
+
+/**
+ * 完了を取り消すとき、同じ繰り返しが2つに分かれないようにする。
+ * 次の回に触っていなければ次の回を消し、触っていれば戻すタスクの繰り返しを外す。
+ */
+async function rejoinStatements(db: D1Database, task: Task): Promise<D1PreparedStatement[]> {
+  const next = await findNextTask(db, task);
+  if (!next) return [];
+  if (next.untouched) return deleteStatements(db, next.id);
+  return [db.prepare("UPDATE task SET recurrence = NULL, occurs_on = NULL, show_from = NULL WHERE id = ?").bind(task.id)];
+}
 
 /**
  * 本人か Claude による編集と状態の変更を1つの batch で書く。
  * Claude の編集では last_touched_at を進めない。
+ * 繰り返しのタスクを完了にすると次の回を作り、完了を取り消すと次の回を片付ける。
  * 遷移表に無い状態の変更と、書く直前に別の変更で状態が変わっていた場合は null を返す。
  */
 export async function updateTask(
@@ -206,16 +327,18 @@ export async function updateTask(
   by: Exclude<Mover, "cron">,
   now: Date,
   operator: Operator = "user",
-): Promise<Task | null> {
+): Promise<TaskUpdate | null> {
   const at = now.toISOString();
   const statements: D1PreparedStatement[] = [];
-  const columns = Object.keys(change.fields) as (keyof TaskFields)[];
+  const values: Record<string, string | null> = { ...change.fields, ...(change.schedule && scheduleColumns(change.schedule)) };
+  const columns = Object.keys(values);
+  let nextId: string | null = null;
   if (columns.length > 0 || change.tags) {
     const touched = operator === "user" ? "last_touched_at = ?, " : "";
     statements.push(
       db
         .prepare(`UPDATE task SET ${columns.map((c) => `${c} = ?, `).join("")}${touched}updated_at = ? WHERE id = ?`)
-        .bind(...columns.map((c) => change.fields[c] ?? null), ...(touched ? [at] : []), at, task.id),
+        .bind(...columns.map((c) => values[c] ?? null), ...(touched ? [at] : []), at, task.id),
       eventStatement(db, { kind: "edited", task_id: task.id, at, actor: operator }),
       ...(change.tags ? retagStatements(db, "task", task.id, change.tags, now) : []),
     );
@@ -223,11 +346,21 @@ export async function updateTask(
   if (change.status !== undefined) {
     const move = planMove(by, task, change.status, operator);
     if (!move) return null;
+    if (move.to === "done") {
+      const finished: Task = { ...task, ...change.fields, ...change.schedule };
+      const schedule = nextSchedule(finished, tokyoDate(now));
+      if (schedule) {
+        nextId = newId(now);
+        statements.push(...nextTaskStatements(db, finished, nextId, schedule, now, operator));
+      }
+    }
+    if (move.from === "done" && task.recurrence) statements.push(...(await rejoinStatements(db, task)));
     statements.push(...moveStatements(db, move, now));
   }
   const results = await db.batch(statements);
   if (change.status !== undefined && results.at(-1)?.meta.changes === 0) return null;
-  return getTask(db, task.id);
+  const [updated, next] = await Promise.all([getTask(db, task.id), nextId ? getTask(db, nextId) : null]);
+  return updated && { task: updated, next };
 }
 
 /** 承認待ちの提案を置き換える。本人の操作ではないので、イベントも last_touched_at も書かない。 */

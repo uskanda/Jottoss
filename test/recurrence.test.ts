@@ -80,6 +80,17 @@ it("各回の日付を、ハード期限か目安のどちらにするかを選�
   expect(await finish(jt, both.id)).toMatchObject({ hard_due: "2027-04-10", soft_target: "2027-04-07" });
 });
 
+it("日付の種類だけを変えると、今ある日付がその欄に移る", async () => {
+  const jt = jottoss(START);
+  const id = (await jt.add("仏花を買う", { recurrence: { unit: "month", day: 19 } })).body.task.id;
+  const moved = (await jt.patch(id, { recurrence: { unit: "month", day: 19, date_field: "hard_due" } })).body.task;
+  expect(moved).toMatchObject({ hard_due: "2027-01-19", soft_target: null });
+  expect((await jt.patch(id, { recurrence: { ...moved.recurrence, date_field: "soft_target" } })).body.task).toMatchObject({
+    hard_due: null,
+    soft_target: "2027-01-19",
+  });
+});
+
 it("次の回は、タイトル・メモ・プロジェクト・タグを引き継ぎ、日付が来るまで今やるに出ない", async () => {
   const jt = jottoss(START);
   const project = (await jt.call("POST", "/api/projects", { name: "家" })).body.project;
@@ -177,6 +188,22 @@ it("後から繰り返しを付け、変え、外せる。日付を両方外す�
 
   await jt.patch(id, { recurrence: { unit: "day" } });
   expect((await jt.patch(id, { hard_due: null, soft_target: null })).body.task).toMatchObject({ recurrence: null, show_from: null });
+});
+
+it("規則だけを変えると、合わない日付は規則に合う日へ動く。終わりや出す日だけの変更では動かない", async () => {
+  const jt = jottoss(START);
+  const id = (await jt.add("仏花を買う", { recurrence: { unit: "month", day: 25 } })).body.task.id;
+  const soft = async (body: Json) => (await jt.patch(id, body)).body.task.soft_target;
+  expect(await soft({ recurrence: { unit: "month", day: 19 } })).toBe("2027-01-19");
+  expect(await soft({ soft_target: "2027-01-20" })).toBe("2027-01-20");
+  expect(await soft({ recurrence: { unit: "month", day: 19, until: "2027-12-31", lead_days: 1 } })).toBe("2027-01-20");
+  expect(await soft({ soft_target: "2027-02-01", recurrence: { unit: "month", day: 5 } })).toBe("2027-02-01");
+
+  // 日付のあるタスクに付けたときは、その日付以降の最初の回にする。過ぎた日付なら今日から探す
+  const later = (await jt.add("洗車", { hard_due: "2027-03-01" })).body.task.id;
+  expect((await jt.patch(later, { recurrence: { unit: "week", weekdays: [6] } })).body.task.hard_due).toBe("2027-03-06");
+  const overdue = (await jt.add("期限チェック", { hard_due: "2026-10-10" })).body.task.id;
+  expect((await jt.patch(overdue, { recurrence: { unit: "month", day: 29 } })).body.task.hard_due).toBe("2026-12-29");
 });
 
 it("完了と同時に直した内容も、次の回に引き継ぐ", async () => {

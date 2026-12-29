@@ -13,5 +13,5 @@
     "noEmit": true,
     "allowImportingTsExtensions": true
   },
-  "include": ["jt.ts", "config.ts", "config.test.ts", "google-setup.ts", "push-setup.ts"]
+  "include": ["jt.ts", "config.ts", "config.test.ts", "repeat.ts", "repeat.test.ts", "google-setup.ts", "push-setup.ts"]
 }

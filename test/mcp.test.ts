@@ -179,3 +179,19 @@ it("Claude は MCP でメモを入れ、探し、直し、タスクにできる"
   const synced = await jt.call("POST", "/api/sync", { cursor: 0, changes: [] });
   expect(synced.body.changes.map((m: Json) => m.id)).toContain(id);
 });
+
+it("Claude は MCP で繰り返しのタスクを入れ、完了にして次の回を受け取り、これから出る回を見られる", async () => {
+  const jt = jottoss("2026-12-29T01:00:00Z");
+  const { call } = await connect(jt);
+  const added = await call("add_task", { title: "洗車", hard_due: "2026-12-26", recurrence: { unit: "week", interval: 2, weekdays: [6] } });
+  expect(added.data.task).toMatchObject({ hard_due: "2026-12-26", recurrence_label: "2週間ごとの土曜" });
+
+  const done = await call("update_task", { id: added.data.task.id, status: "done" });
+  expect(done.data.next).toMatchObject({ title: "洗車", hard_due: "2027-01-09", project: null });
+  expect((await call("list_tasks")).data).toMatchObject({ tasks: [], upcoming_count: 1 });
+  expect((await call("list_tasks", { upcoming: true })).data.tasks).toHaveLength(1);
+
+  const stopped = await call("update_task", { id: done.data.next.id, recurrence: null });
+  expect(stopped.data.task).toMatchObject({ recurrence: null, hard_due: "2027-01-09" });
+  expect((await call("add_task", { title: "だめ", recurrence: { unit: "week", interval: 2, basis: "completion", weekdays: [6] } })).isError).toBe(true);
+});

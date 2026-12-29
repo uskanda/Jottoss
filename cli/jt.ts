@@ -2,6 +2,7 @@
 // jt: Jottoss の CLI。Node 24 の型除去でそのまま動くよう、消せる型注釈だけを使う。
 import { createInterface } from "node:readline/promises";
 import { type Config, ConfigError, loadConfig, nodeDeps } from "./config.ts";
+import { parseRepeat } from "./repeat.ts";
 
 type Task = {
   id: string;
@@ -9,6 +10,9 @@ type Task = {
   status: string;
   hard_due: string | null;
   soft_target: string | null;
+  recurrence: Record<string, unknown> | null;
+  recurrence_label: string | null;
+  show_from: string | null;
   project_id: string | null;
   tags: string[];
   suggested_tags: string[];
@@ -28,15 +32,18 @@ type Memo = {
 const USAGE = `使い方:
   jt add <タイトル> [--due 日付] [--soft 日付] [--project 名前] [--tag 名前]...
                        投入する（--due はハード期限、--soft は目安。日付は YYYY-MM-DD）
-  jt ls [--all] [--project 名前|none] [--tag 名前] [--suggested]
+         [--repeat 規則] [--hard|--soft-date] [--until 日付] [--from 日付] [--lead 日数]
+                       繰り返しにする（下の「繰り返し」を見る）
+  jt ls [--all|--upcoming] [--project 名前|none] [--tag 名前] [--suggested]
                        active の一覧（--all は全状態。絞り込むと全状態から探す。
-                       --suggested は承認待ちの提案があるもの）
+                       --suggested は承認待ちの提案があるもの。--upcoming は繰り返しの、これから出る回）
   jt find <語>         状態に関係なくタイトルで探す
   jt edit <id> [--title 文] [--memo 文] [--due 日付|none] [--soft 日付|none]
                [--project 名前|none] [--tag 名前]... [--no-tags]
+               [--repeat 規則|none] [--hard|--soft-date] [--until 日付|none] [--from 日付] [--lead 日数]
                        直す。--tag は付け直しで、書いたタグだけが残る
   jt review            今週のレビュー（続ける / いつか / 捨てる）
-  jt done <id>         完了にする（id は一覧に出る末尾6文字でよい）
+  jt done <id>         完了にする。繰り返しなら次の回ができる（id は一覧に出る末尾6文字でよい）
   jt drop <id>         捨てる（データは残る。探すと見つかり、jt restore で戻せる）
   jt restore <id>      今やるに戻す（捨てた・完了・寝かせ・いつかから）
   jt project           プロジェクトの一覧（--all はアーカイブも）
@@ -52,6 +59,14 @@ const USAGE = `使い方:
   jt memo tag <id> [+]名前... [-名前]...  タグを足す（+ は省ける）・外す。ほかのタグは残る
   jt memo find <語>              アーカイブも含めて本文で探す
   jt memo task <id> [--title 文] メモからタスクを作る（メモは残る。同じメモからは1つだけ）
+
+繰り返し: --repeat に次のように書く。完了にすると次の回ができ、その日が来ると今やるに出る。
+  毎日、平日、毎週土曜、月・水、毎月19日、毎月末日、毎年10月31日
+  3日ごと、2週間ごとの土曜、3か月ごと、2年ごと（--from は数え始める基準日。省くと最初の回の日付）
+  完了の10日後、完了の6か月後（完了した日から数える）
+  最初の回は --due か --soft の日付にする。省くと、今日以降の最初の回になる
+  --hard は各回の日付をハード期限に、--soft-date は目安にする。省くと、日付のある欄（無ければ目安）を使う
+  --until は終了日（この日を含む）、--lead は何日前から今やるに出すか
 
 接続先: 次の順に探す（正は 1Password の保管庫 aimac の項目 jottoss）。
   環境変数 JOTTOSS_URL（と JOTTOSS_CLIENT_ID、JOTTOSS_CLIENT_SECRET）
@@ -121,6 +136,7 @@ function line(task: Task): string {
   if (task.suggested_tags.length > 0) parts.push(`提案 ${task.suggested_tags.map((t) => `#${t}`).join(" ")}`);
   if (task.hard_due) parts.push(`期限 ${task.hard_due}`);
   if (task.soft_target) parts.push(`目安 ${task.soft_target}`);
+  if (task.recurrence_label) parts.push(`繰り返し ${task.recurrence_label}`);
   return parts.join("  ");
 }
 
@@ -163,19 +179,65 @@ async function resolveTask(config: Config, given: string | undefined): Promise<T
   throw new CliError(`${given} に当てはまるタスクが複数ある:\n${matches.map(line).join("\n")}`);
 }
 
+const RULE_FLAGS = ["--hard", "--soft-date", "--until", "--from", "--lead"];
+
+/** 繰り返しの指定を読む。current は直すタスクの今の規則で、--repeat を省いたときに、書いたところだけを変えるのに使う。 */
+function takeRecurrence(args: string[]): (current: Record<string, unknown> | null) => Record<string, unknown> | null | undefined {
+  const given = RULE_FLAGS.some((flag) => args.includes(flag));
+  const repeat = takeOption(args, "--repeat");
+  const hard = takeFlag(args, "--hard");
+  const soft = takeFlag(args, "--soft-date");
+  const until = takeOption(args, "--until");
+  const anchor = takeOption(args, "--from");
+  const lead = takeOption(args, "--lead");
+  if (hard && soft) throw new CliError("--hard と --soft-date はどちらか一方だけ書く");
+  if (repeat === "none") {
+    if (given) throw new CliError("--repeat none と、繰り返しの細かい指定は一緒に書けない");
+    return () => null;
+  }
+  const rule = repeat === undefined ? undefined : parseRepeat(repeat);
+  if (rule === null) throw new CliError(`「${repeat}」は繰り返しとして読めない。例: 毎月19日、2週間ごとの土曜、完了の6か月後`);
+  if (lead !== undefined && !/^\d+$/.test(lead)) throw new CliError("--lead は日数で書く。例: --lead 3");
+  const details = {
+    ...(hard || soft ? { date_field: hard ? "hard_due" : "soft_target" } : {}),
+    ...(until !== undefined ? { until: dateOrNone(until) } : {}),
+    ...(anchor !== undefined ? { anchor } : {}),
+    ...(lead !== undefined ? { lead_days: Number(lead) } : {}),
+  };
+  return (current) => {
+    if (!rule && !given) return undefined;
+    if (rule) {
+      // 規則を書き直しても、終了日・出す日・日付の種類は、書かなければ今のままにする。
+      const kept = current && { until: current.until, lead_days: current.lead_days, date_field: current.date_field };
+      return { ...kept, ...rule, ...details };
+    }
+    if (!current) throw new CliError("--repeat で繰り返しの規則を書く。例: --repeat 毎月19日");
+    return { ...current, ...details };
+  };
+}
+
+/** 今やるにまだ出ていない繰り返しなら、出る日を添える。 */
+function whenShown(task: Task): string {
+  const today = new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Tokyo" });
+  return task.show_from && task.show_from > today ? `（${task.show_from} に今やるへ出ます）` : "";
+}
+
 async function add(config: Config, args: string[]) {
   const hard_due = takeOption(args, "--due");
   const soft_target = takeOption(args, "--soft");
   const project_id = await takeProject(config, args);
   const tags = takeOptions(args, "--tag");
+  const recurrence = takeRecurrence(args)(null);
   const title = args.join(" ").trim();
   if (!title) throw new CliError("タイトルを書く。例: jt add 税金の書類を出す");
-  const { task } = await api<{ task: Task }>(config, "POST", "/api/tasks", { title, hard_due, soft_target, project_id, tags });
-  console.log(`入れました: ${line(task)}`);
+  const { task } = await api<{ task: Task }>(config, "POST", "/api/tasks", { title, hard_due, soft_target, project_id, tags, recurrence });
+  console.log(`入れました: ${line(task)}${whenShown(task)}`);
 }
 
 async function ls(config: Config, args: string[]) {
   const all = takeFlag(args, "--all");
+  const upcoming = takeFlag(args, "--upcoming");
+  if (all && upcoming) throw new CliError("--all と --upcoming はどちらか一方だけ書く");
   const query = new URLSearchParams();
   const project = takeOption(args, "--project");
   if (project !== undefined) query.set("project", project === "none" ? "none" : (await resolveProject(config, project)).id);
@@ -185,9 +247,19 @@ async function ls(config: Config, args: string[]) {
   if (takeFlag(args, "--suggested")) query.set("suggested", "1");
   const narrowed = query.size > 0;
   if (all) query.set("status", "all");
-  const { tasks, dormant_count } = await api<{ tasks: Task[]; dormant_count: number }>(config, "GET", `/api/tasks?${query}`);
+  if (upcoming) query.set("upcoming", "1");
+  const { tasks, dormant_count, upcoming_count } = await api<{ tasks: Task[]; dormant_count: number; upcoming_count: number }>(
+    config,
+    "GET",
+    `/api/tasks?${query}`,
+  );
+  if (upcoming) {
+    console.log(tasks.length > 0 ? tasks.map((t) => `${line(t)}${whenShown(t)}`).join("\n") : "これから出る回はありません。");
+    return;
+  }
   const empty = narrowed ? "当てはまるタスクはありません。" : all ? "タスクはまだありません。" : "今やるものはありません。";
   console.log(tasks.length > 0 ? tasks.map(line).join("\n") : empty);
+  if (!all && !narrowed && upcoming_count > 0) console.log(`\nこれから出る繰り返し ${upcoming_count}件（jt ls --upcoming で見る）`);
   if (!all && !narrowed && dormant_count > 0) console.log(`\n寝かせ ${dormant_count}件（jt ls --all で全部を見る）`);
 }
 
@@ -201,8 +273,10 @@ async function find(config: Config, args: string[]) {
 
 async function done(config: Config, args: string[]) {
   const task = await resolveTask(config, args[0]);
-  const { task: updated } = await api<{ task: Task }>(config, "PATCH", `/api/tasks/${task.id}`, { status: "done" });
+  const { task: updated, next } = await api<{ task: Task; next: Task | null }>(config, "PATCH", `/api/tasks/${task.id}`, { status: "done" });
   console.log(`完了にしました: ${line(updated)}`);
+  if (next) console.log(`次の回: ${line(next)}${whenShown(next)}`);
+  else if (updated.recurrence) console.log("終了日になったので、繰り返しはこれで終わりです。");
 }
 
 async function drop(config: Config, args: string[]) {
@@ -230,11 +304,14 @@ async function edit(config: Config, args: string[]) {
   const tags = takeOptions(args, "--tag");
   if (takeFlag(args, "--no-tags")) change.tags = [];
   else if (tags.length > 0) change.tags = tags;
-  if (Object.values(change).every((v) => v === undefined)) throw new CliError("直す項目を書く。例: jt edit a1b2c3 --due 2027-03-15");
+  const recurrence = takeRecurrence(args);
+  const repeats = recurrence({}) !== undefined;
+  if (!repeats && Object.values(change).every((v) => v === undefined)) throw new CliError("直す項目を書く。例: jt edit a1b2c3 --due 2027-03-15");
   const task = await resolveTask(config, args[0]);
+  change.recurrence = recurrence(task.recurrence);
   const { task: updated } = await api<{ task: Task }>(config, "PATCH", `/api/tasks/${task.id}`, change);
   await loadProjects(config);
-  console.log(`直しました: ${line(updated)}`);
+  console.log(`直しました: ${line(updated)}${whenShown(updated)}`);
 }
 
 function projectLine(p: Project): string {
