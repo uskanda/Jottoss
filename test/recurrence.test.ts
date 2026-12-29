@@ -153,6 +153,50 @@ it("次の回に触った後で完了を取り消すと、次の回を残し、�
   expect((await jt.list("?status=all")).body.tasks).toHaveLength(2);
 });
 
+it("完了を取り消して外れた繰り返しを付け直しても、また完了にできる", async () => {
+  const jt = jottoss(START);
+  const touched = (await jt.add("薬を飲む", { recurrence: { unit: "day" } })).body.task.id;
+  const next = await finish(jt, touched);
+  jt.advanceSeconds(60);
+  await jt.patch(next!.id, { memo: "食後" });
+  await jt.patch(touched, { status: "active" });
+  await jt.patch(touched, { recurrence: { unit: "day" } });
+  expect(await finish(jt, touched)).not.toBeNull();
+
+  // 完了した回の繰り返しを外してから戻すと、続きは次の回だけが持つ
+  const cleared = (await jt.add("体重を量る", { recurrence: { unit: "day" } })).body.task.id;
+  const kept = await finish(jt, cleared);
+  await jt.patch(cleared, { recurrence: null });
+  await jt.patch(cleared, { status: "active" });
+  expect((await jt.call("GET", `/api/tasks/${kept!.id}`)).body.task).toMatchObject({ status: "active", recurrence: { unit: "day" } });
+  await jt.patch(cleared, { recurrence: { unit: "day" } });
+  expect(await finish(jt, cleared)).not.toBeNull();
+});
+
+it("基準日を省いた間隔の最初の回は、今日以降で最初に合う日になる", async () => {
+  expect(await dates({ unit: "week", interval: 2, weekdays: [1] }, {}, ["2027-01-04"])).toEqual(["2027-01-04", "2027-01-18"]);
+  expect(await dates({ unit: "month", interval: 3, day: 10 }, {}, ["2027-01-10"])).toEqual(["2027-01-10", "2027-04-10"]);
+  expect(await dates({ unit: "year", interval: 2, month: 1, day: 5 }, {}, ["2027-01-05"])).toEqual(["2027-01-05", "2029-01-05"]);
+});
+
+it("日付をずらした後で終了日や出す日だけを変えても、同じ回を重ねない", async () => {
+  const jt = jottoss(START);
+  const id = (await jt.add("仏花を買う", { recurrence: { unit: "month", day: 19 } })).body.task.id;
+  await jt.patch(id, { soft_target: "2027-01-15" });
+  await jt.patch(id, { recurrence: { unit: "month", day: 19, lead_days: 3 } });
+  jt.setNow("2027-01-15T01:00:00Z");
+  expect((await finish(jt, id))!.soft_target).toBe("2027-02-19");
+});
+
+it("次の回の規則を変えても、済ませた日には戻らない", async () => {
+  const jt = jottoss("2027-01-01T01:00:00Z"); // 金曜
+  const id = (await jt.add("薬を飲む", { recurrence: { unit: "day" } })).body.task.id;
+  const next = await finish(jt, id);
+  expect(next!.soft_target).toBe("2027-01-02");
+  const changed = await jt.patch(next!.id, { recurrence: { unit: "week", weekdays: [1, 2, 3, 4, 5] } });
+  expect(changed.body.task).toMatchObject({ soft_target: "2027-01-04", show_from: "2027-01-04" });
+});
+
 it("捨てると次の回はできず、今やるに戻すと繰り返しが続く", async () => {
   const jt = jottoss(START);
   const id = (await jt.add("洗車", { recurrence: { unit: "week", interval: 2, weekdays: [6] } })).body.task.id;
@@ -309,6 +353,25 @@ it("カレンダーには次の1回だけを載せ、完了した回は印を付
   await jt.patch(id, { status: "active" });
   await jt.settle();
   expect(google.shown()).toEqual(["2026-12-29 家賃を払う"]);
+});
+
+it("予定を消した後に次の回が残ったら、次の同期で予定を書き直す", async () => {
+  const google = fakeCalendar();
+  const remove = google.calendar.remove;
+  let nextId = "";
+  // 予定を消している間に、次の回が直された場面を作る。
+  google.calendar.remove = async (id) => {
+    await remove(id);
+    await env.DB.prepare("UPDATE task SET memo = '直した', updated_at = '2026-12-29T09:00:00.000Z' WHERE id = ?").bind(nextId).run();
+  };
+  const jt = jottoss(START, { calendar: google.calendar });
+  const id = (await jt.add("家賃を払う", { hard_due: "2026-12-29", recurrence: { unit: "month", day: 27 } })).body.task.id;
+  nextId = (await finish(jt, id))!.id;
+  await jt.settle();
+  await jt.patch(id, { status: "active" });
+  await jt.settle();
+  await jt.call("POST", "/api/calendar/sync");
+  expect(google.shown()).toEqual(["2026-12-29 家賃を払う", "2027-01-27 家賃を払う"]);
 });
 
 it("予定を書いている間に次の回が消えたら、その予定も消す", async () => {

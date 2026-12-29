@@ -578,6 +578,7 @@ fun Task.toEntity() =
         tags = tags.joinToString("\n"),
         createdAt = createdAt,
         sourceMemoId = sourceMemoId,
+        recurrenceLabel = recurrenceLabel,
     )
 
 fun TaskEntity.toTask() =
@@ -596,4 +597,5 @@ fun TaskEntity.toTask() =
         tags = tags.split('\n').filter { it.isNotEmpty() },
         createdAt = createdAt,
         sourceMemoId = sourceMemoId,
+        recurrenceLabel = recurrenceLabel,
     )

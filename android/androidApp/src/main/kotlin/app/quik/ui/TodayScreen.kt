@@ -269,6 +269,7 @@ fun Task.meta(): String =
         tags.takeIf { it.isNotEmpty() }?.joinToString(" ") { "#$it" },
         hardDue?.let { "期限 ${shortDate(it)}" },
         softTarget?.let { "目安 ${shortDate(it)}" },
+        recurrenceLabel?.let { "繰り返し $it" },
     ).joinToString("・")
 
 @Composable
@@ -359,6 +360,13 @@ fun TaskDetailScreen(
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            task.recurrenceLabel?.let {
+                Text(
+                    "繰り返し $it。完了にすると、次の回ができます。繰り返しは PWA で直します。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             error?.let { ErrorBanner(it) }
             Row(horizontalArrangement = Arrangement.spacedBy(Tokens.spacingSm)) {
                 Button(
@@ -398,7 +406,7 @@ fun TaskDetailScreen(
             text = {
                 val what =
                     if (task.sourceMemoId != null) "ToDoにする前のメモに戻します" else "タイトルだけをメモに残します"
-                Text("「${task.title}」を消して、$what。メモ欄・期限・プロジェクト・タグは消え、元に戻せません。")
+                Text("「${task.title}」を消して、$what。メモ欄・期限・繰り返し・プロジェクト・タグは消え、元に戻せません。")
             },
             confirmButton = {
                 TextButton(onClick = {

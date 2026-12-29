@@ -1,4 +1,4 @@
-import type { DateField, Recurrence, RecurrenceInput, Task } from "./types";
+import type { DateField, Recurrence, RecurrenceInput, Task, TaskChange } from "./types";
 
 // 繰り返しの規則と、直すダイアログの欄の値を行き来する。規則の意味と日付の計算はサーバーが持つ。
 
@@ -87,6 +87,31 @@ export function fromRepeatForm(form: RepeatForm): RecurrenceInput | null | strin
     return { ...rule, day: form.kept.day, ...(form.kept.month !== null ? { month: form.kept.month } : {}) };
   }
   return rule;
+}
+
+/**
+ * 直すダイアログの日付と繰り返しから、送る項目だけを作る。足りない欄があれば、その理由の文を返す。
+ * 日付を送ると、サーバーはその日をそのまま使う。規則に合う日を選ばせたいときは、日付を送らない。
+ */
+export function scheduleChange(
+  task: Pick<Task, "recurrence" | "hard_due" | "soft_target">,
+  dates: Pick<Task, "hard_due" | "soft_target">,
+  form: RepeatForm,
+): Pick<TaskChange, "hard_due" | "soft_target" | "recurrence"> | string {
+  const recurrence = fromRepeatForm(form);
+  if (typeof recurrence === "string") return recurrence;
+  const before = toRepeatForm(task);
+  const change: Pick<TaskChange, "hard_due" | "soft_target" | "recurrence"> = {};
+  // 日付の種類を変えて欄が入れ替わっただけなら、本人が選んだ日付ではない。移すのはサーバーに任せる。
+  const swapped = recurrence && form.field !== before.field && dates.hard_due === task.soft_target && dates.soft_target === task.hard_due;
+  if (!swapped) {
+    if (dates.hard_due !== task.hard_due) change.hard_due = dates.hard_due;
+    if (dates.soft_target !== task.soft_target) change.soft_target = dates.soft_target;
+  }
+  // 規則が同じでも、日付を空けたときは送る。日付だけを消すと、繰り返しも外れるためである。
+  const emptied = recurrence && !dates.hard_due && !dates.soft_target;
+  if (emptied || JSON.stringify(recurrence) !== JSON.stringify(fromRepeatForm(before))) change.recurrence = recurrence;
+  return change;
 }
 
 const sorted = (days: number[]) => [...days].sort((a, b) => a - b);

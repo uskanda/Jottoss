@@ -40,6 +40,7 @@ MVPは「投入・寝かせ・週次レビュー」の3つが回ることを完�
 | 寝かせ件数の表示 | メイン画面の隅に寝かせの件数だけを出し、タップで一覧を開く | MVP |
 | 週次レビュー | 週1回、3〜5件だけ提示して続ける/いつか/捨てるを仕分け | MVP |
 | 期限 | ハード期限とソフト目安を分けて設定。どちらも日付だけ | MVP |
+| 繰り返し | 曜日・日付・一定の間隔で繰り返す。完了にすると次の回ができる | 実装済み。本番にはまだ出していない |
 | 検索 | 状態に関係なくタイトルの部分一致で探す | MVP |
 | API/CLI | REST APIと、それを叩くCLI。Cloudflare Access の Service Token で認証 | MVP |
 | プロジェクト | 複数プロジェクトを持てる。タスクは0〜1個のプロジェクトに属する（未分類も可） | フェーズ2（実装済み） |
@@ -99,9 +100,24 @@ MCP と CLI は同じ Service Token を使うので、トークンでは見分�
 - 日付は Asia/Tokyo で数える。
 - active のうち、`last_touched_at` から7日以上経過したタスクを寝かせへ移す。日数は設定値にする。
 - ハード期限のあるタスクは寝かせない。寝かせたタスクは期限が近づいても戻らず、締切を過ぎるためである。
+- 繰り返しのタスクは、目安の日が操作の日より後なら、目安の日から数える。まだ今やるに出していない回は寝かせない。
 - 同じ日に2回実行しても結果は変わらない。
 - 寝かせへの移動は通知しない。気づかないうちにメインが軽くなっていることが狙いである。
 - メイン画面の隅に寝かせの件数だけを出す。タスクが消えたのではないと分かるようにするためである。
+
+### 繰り返し
+
+規則は `task.recurrence` に JSON で持つ。項目の意味と日付の計算は `src/domain/recurrence.ts` にある。
+決定は [plans/recurring-tasks/decisions.md](../plans/recurring-tasks/decisions.md) にある。
+
+- 規則は、単位（日・週・月・年）、間隔の数、曜日、月日、基準日、終了日からなる。
+- 間隔は、基準日から数えるか（`basis: schedule`）、完了した日から数える（`basis: completion`）。
+- 各回の日付は、`date_field` が指すほうの欄（ハード期限か目安）へ入れる。
+- 完了にしたタスクは完了のまま残し、次の回のタスクを1件作る。次の回は `previous_task_id` で前の回を指す。
+- 遅れて完了したときは、過ぎた回を作らず、今日より後の最初の回にする。
+- 次の回は `show_from` の日まで今やるに出さない。`show_from` は、回の日付から `lead_days` を引いた日である。
+- 完了を取り消すと、まだ触っていない次の回を消す。触っていれば次の回を残し、戻したタスクの繰り返しを外す。
+- 捨てると、繰り返しも終わる。
 
 ### 週次レビュー
 
@@ -127,7 +143,7 @@ MVPでは D1（SQLite）上に task と task_event の2テーブルだけを置�
 
 | テーブル | 主な列 | 備考 |
 | --- | --- | --- |
-| task | id, title, memo, status, hard_due, soft_target, last_touched_at, created_at, updated_at | status は5種。last_touched_at が寝かせ判定の基準 |
+| task | id, title, memo, status, hard_due, soft_target, last_touched_at, created_at, updated_at, recurrence, occurs_on, show_from, previous_task_id | status は5種。last_touched_at が寝かせ判定の基準。recurrence から後は `migrations/0011` で足した繰り返しの列 |
 | task_event | id, task_id, kind, from_status, to_status, actor, review_week, at | 追記だけ。捨てた件数、レビューの提示履歴、利用の振り返りに使う |
 | project | id, name, memo, status, created_at, updated_at | フェーズ2。アーカイブ用に status を持つ |
 | tag | id, name | フェーズ2。名前は一意 |
@@ -263,8 +279,9 @@ Service Token を通すポリシーは、アクションを Service Auth にす�
 | POST | `/api/tasks` | 投入（title だけで可） |
 | GET | `/api/tasks` | 一覧。既定は active。応答に寝かせの件数を含める |
 | GET | `/api/tasks?status=dormant` | 状態を指定した一覧 |
-| GET | `/api/tasks?q=税金` | 状態に関係なくタイトルの部分一致で検索 |
-| PATCH | `/api/tasks/{id}` | 状態・期限の変更。状態遷移表に無い遷移は拒否する |
+| GET | `/api/tasks?upcoming=1` | 繰り返しの、まだ今やるに出ていない回。既定の応答には件数の `upcoming_count` だけを含める |
+| GET | `/api/tasks?q=税金` | 状態に関係なくタイトルの部分一致で検索。次の回ができた完了済みの回は出さない |
+| PATCH | `/api/tasks/{id}` | 状態・期限・繰り返しの変更。状態遷移表に無い遷移は拒否する。完了で次の回ができたら `next` に入れて返す |
 | GET | `/api/review` | 今週のレビュー対象3〜5件 |
 | POST | `/api/review/{id}` | keep / someday / drop の仕分け |
 | GET | `/api/push/key` | 通知の購読に使う公開鍵。鍵を設定していなければ 503 |
@@ -341,6 +358,7 @@ LLMは「整理を後回しにする」ための補助で、勝手に確定は�
 - hard_due は日付だけなので、終日の予定として作る。予定は「予定なし」（transparent）にして、空き時間の計算を邪魔しない。
 - 方向はアプリからカレンダーへの片方向である（論点9）。カレンダー側で予定を直しても、Jottoss には戻らない。次にそのタスクを変えたときに上書きされる。
 - 完了にしたタスクは、見出しの頭に「✓ 」を付けて残す。捨てたタスクと、期限を外したタスクの予定は消す。いつか・寝かせのタスクは期限があれば載せたままにする。
+- 繰り返しのタスクは、次の1回だけを載せる。完了した回は「✓ 」付きで残る。
 - 専用カレンダー「Jottoss」に書く。スコープは `calendar.app.created` で、このアプリが作ったカレンダーにしか触れない。
 - OAuth のクライアントとリフレッシュトークン、カレンダーの id は Workers の Secret に置く（`GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET`、`GOOGLE_REFRESH_TOKEN`、`GOOGLE_CALENDAR_ID`）。4つそろっていなければ同期しない。
 - 予定の id はタスクの id から決める（`jt` と、ULID を16進にしたもの）。書いた後に記録を残せずに終わっても、次の同期で同じ予定を置き直せる。
@@ -372,7 +390,7 @@ LLMは「整理を後回しにする」ための補助で、勝手に確定は�
 
 ## 論点（未決事項）
 
-#8 以外は確定済みである。
+#8 のサブタスク以外は確定済みである。
 
 | # | 論点 | 推奨案 |
 | --- | --- | --- |
@@ -383,6 +401,6 @@ LLMは「整理を後回しにする」ための補助で、勝手に確定は�
 | 5 | Cloudflare Access と CLI 用の認証の共存方法 | 確定: Access の Service Token を使う。実装前に動作を確かめる |
 | 6 | LLMの送信先（Workers AI、Claude API など）とタスク内容を外部に送る是非 | 確定: Workers AI。Cloudflare の外に出さない |
 | 7 | タスクとプロジェクトの関係（1対多か多対多か） | 確定: 1対多（タスクは0〜1プロジェクト）。タグはタスク・プロジェクトの両方に多対多 |
-| 8 | サブタスク・繰り返しタスクの扱い | MVPでは持たない。必要になってから追加 |
+| 8 | サブタスク・繰り返しタスクの扱い | 繰り返しは 2026-12-29 に所有者が追加を決めた（[決定](../plans/recurring-tasks/decisions.md)）。サブタスクは持たない。必要になってから追加 |
 | 9 | カレンダー同期の方向（片方向か双方向か） | 確定: 片方向（アプリ→カレンダー） |
 | 10 | フロントエンドの技術とホスティング | 確定: APIと同じ Worker から Workers Static Assets で配る。Access のアプリ1つで両方を守れるため。フレームワークは使わず、素のHTML・CSS・JSで書く |

@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { fromRepeatForm, toRepeatForm } from "../web/src/lib/recurrence";
+import { fromRepeatForm, scheduleChange, toRepeatForm } from "../web/src/lib/recurrence";
 import { jottoss } from "./helpers";
 
 type Json = Record<string, any>;
@@ -31,4 +31,22 @@ it("欄が足りないときは理由を返し、繰り返さないときは nul
   expect(form.weekdays).toEqual([2]); // 日付の曜日を最初から選んでおく
   expect(fromRepeatForm({ ...form, kind: "weekly", weekdays: [] })).toBe("繰り返す曜日を選んでください。");
   expect(fromRepeatForm({ ...form, kind: "interval", interval: "0" })).toBe("間隔は1以上の数で入れてください。");
+});
+
+it("日付を空けて保存すると、繰り返しを残して最初の回の日付を入れ直す", async () => {
+  const jt = jottoss("2026-12-29T01:00:00Z");
+  const task = (await jt.add("仏花を買う", { recurrence: { unit: "month", day: 19 } })).body.task;
+  const change = scheduleChange(task, { hard_due: null, soft_target: null }, toRepeatForm(task));
+  expect((await jt.patch(task.id, change as Json)).body.task).toMatchObject({ soft_target: "2027-01-19", recurrence_label: "毎月19日" });
+});
+
+it("規則と日付の種類を一緒に変えても、最初の回は規則に合う日になる", async () => {
+  const jt = jottoss("2026-12-29T01:00:00Z");
+  const task = (await jt.add("家賃を払う", { soft_target: "2026-12-30" })).body.task;
+  const form = { ...toRepeatForm(task), kind: "monthly" as const, day: 19, field: "hard_due" as const };
+  // 画面は、種類を変えると日付も別の欄に移す
+  const change = scheduleChange(task, { hard_due: "2026-12-30", soft_target: null }, form);
+  expect((await jt.patch(task.id, change as Json)).body.task).toMatchObject({ hard_due: "2027-01-19", soft_target: null });
+  // 本人が日付を選び直したら、その日を使う
+  expect(scheduleChange(task, { hard_due: "2027-01-05", soft_target: null }, form)).toMatchObject({ hard_due: "2027-01-05", soft_target: null });
 });

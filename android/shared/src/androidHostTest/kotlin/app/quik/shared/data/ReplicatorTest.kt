@@ -136,6 +136,16 @@ class ReplicatorTest {
         }
 
     @Test
+    fun aTaskKeepsHowItRepeats() =
+        runBlocking {
+            server.tasks["t1"] = server.task("t1", "仏花を買う").copy(recurrenceLabel = "毎月19日")
+            replicator.pull()
+
+            val shown = today.state.first().tasks
+            assertEquals("毎月19日", shown.single().recurrenceLabel)
+        }
+
+    @Test
     fun aRefusedTaskChangeDoesNotHoldBackTheList() =
         runBlocking {
             server.task("t1", "牛乳")

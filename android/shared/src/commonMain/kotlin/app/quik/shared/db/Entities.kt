@@ -65,6 +65,8 @@ data class TaskEntity(
     /** ISO 8601, as the server writes it. */
     val createdAt: String,
     val sourceMemoId: String?,
+    /** How it repeats, in the server's words; null when it does not. */
+    val recurrenceLabel: String? = null,
 )
 
 /**

@@ -40,6 +40,8 @@ data class Task(
     @SerialName("created_at") val createdAt: String,
     /** The memo it was made from with 「ToDoにする」, if any. */
     @SerialName("source_memo_id") val sourceMemoId: String? = null,
+    /** The server's words for how it repeats, such as 「毎月19日」; null when it does not. The app only shows it. */
+    @SerialName("recurrence_label") val recurrenceLabel: String? = null,
 )
 
 /** What 今やる shows: the active tasks, and how many are dormant. */

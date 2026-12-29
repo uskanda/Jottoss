@@ -169,12 +169,23 @@ function addInterval(rule: Recurrence, date: string): string {
   return dateInMonth(year * 12 + month - 1 + rule.interval * (rule.unit === "year" ? 12 : 1), day);
 }
 
-/** 回の日付の決まり方が変わるか。終了日や出す日だけの変更では変わらない。 */
-function patternChanged(before: Recurrence | null, input: RecurrenceInput, date: string): boolean {
-  if (!before || (input.anchor && input.anchor !== before.anchor)) return true;
+/** 規則が before から変わらないか。終了日や出す日だけの変更は、変わらないものとする。 */
+function samePattern(before: Recurrence | null, input: RecurrenceInput, date: string | null): before is Recurrence {
+  if (!before || (input.anchor && input.anchor !== before.anchor)) return false;
   const pattern = (r: Recurrence) => JSON.stringify([r.unit, r.interval, r.basis, r.weekdays, r.month, r.day]);
-  return pattern(before) !== pattern(normalize(input, input.anchor ?? date, before.date_field));
+  return pattern(before) === pattern(normalize(input, input.anchor ?? date ?? before.anchor, before.date_field));
 }
+
+/**
+ * from 以降で、規則に合う最初の日付。省いた曜日や日は base から埋める。
+ * 基準日が無ければ、最初に合う日がそのまま基準日になるので、間隔は数えない。
+ */
+function firstDate(input: RecurrenceInput, base: string, field: DateField, from: string): string {
+  if (input.basis === "completion") return from;
+  return firstFrom(input.anchor ? normalize(input, input.anchor, field) : normalize({ ...input, interval: 1 }, base, field), from);
+}
+
+const later = (a: string, b: string) => (a > b ? a : b);
 
 /** 今やるに出し始める日。2つの日付の早いほうから、lead_days だけ前にする。 */
 function showFrom(rule: Recurrence, hard_due: string | null, soft_target: string | null): string | null {
@@ -187,11 +198,12 @@ function showFrom(rule: Recurrence, hard_due: string | null, soft_target: string
  * recurrence を省くと今の規則を残し、null なら外す。
  * 日付の無いタスクに規則を付けると、今日以降の最初の回の日付を入れる。日付を両方外すと、規則も外れる。
  * 日付を渡さずに規則だけを変えると、合わなくなった日付を規則に合う日へ動かす。
+ * earliest は、日付を選ぶときの最初の日。ふだんは今日で、前の回があれば、その回より後の日になる。
  */
 export function planSchedule(
   current: Schedule,
   change: { hard_due?: string | null; soft_target?: string | null; recurrence?: RecurrenceInput | null },
-  today: string,
+  earliest: string,
 ): Schedule | string {
   const dates = {
     hard_due: change.hard_due === undefined ? current.hard_due : change.hard_due,
@@ -207,21 +219,26 @@ export function planSchedule(
       dates[field] = dates[other];
       dates[other] = null;
     }
+    const same = samePattern(current.recurrence, input, dates[field]);
+    // 規則が同じなら、基準日と、規則の上での日付を保つ。本人が日付をずらしていても、次の回の数え方は変えない。
+    const rule = same ? { ...input, anchor: current.recurrence!.anchor } : input;
     let date = dates[field];
+    let occurs_on = same && date ? current.occurs_on : null;
     if (!date) {
-      const from = input.anchor && input.anchor > today ? input.anchor : today;
-      date = input.basis === "completion" ? from : firstFrom(normalize(input, input.anchor ?? from, field), from);
-    } else if (change[field] === undefined && input.basis === "schedule" && patternChanged(current.recurrence, input, date)) {
+      const from = later(input.anchor ?? earliest, earliest);
+      date = firstDate(rule, from, field, from);
+    } else if (change[field] === undefined && input.basis === "schedule" && !same) {
       // 規則だけを変えて今の日付が規則に合わなくなったら、合う日へ動かす。日付も一緒に渡されたら、その日を使う。
-      const rule = normalize(input, input.anchor ?? date, field);
-      const fitted = firstFrom(rule, date) === date ? date : firstFrom(rule, current.recurrence || date < today ? today : date);
+      const from = current.recurrence || date < earliest ? earliest : date;
+      const fitted = firstDate(rule, date, field, date) === date ? date : firstDate(rule, date, field, from);
       if (dates[other] && change[other] === undefined) dates[other] = addDays(fitted, daysBetween(date, dates[other]));
       date = fitted;
     }
     dates[field] = date;
+    occurs_on ??= date;
     if (input.until && date > input.until) return `終了日（${input.until}）が、次の日付（${date}）より前にある`;
-    const recurrence = normalize(input, input.anchor ?? date, field);
-    return { ...dates, recurrence, occurs_on: date, show_from: showFrom(recurrence, dates.hard_due, dates.soft_target) };
+    const recurrence = normalize(rule, rule.anchor ?? date, field);
+    return { ...dates, recurrence, occurs_on, show_from: showFrom(recurrence, dates.hard_due, dates.soft_target) };
   }
   const kept = change.recurrence === null ? null : current.recurrence;
   if (!kept || (!dates.hard_due && !dates.soft_target)) return once;

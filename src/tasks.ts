@@ -10,7 +10,7 @@ import {
   type TaskFields,
   type TaskStatus,
 } from "./domain/task";
-import { tokyoDate } from "./domain/time";
+import { addDays, tokyoDate } from "./domain/time";
 import { acceptStatement, dismissStatements, retagStatements, suggestStatements, sweepStatement, tagsColumn } from "./tags";
 
 export type TaskEvent = { task_id: string; at: string; actor: Actor } & (
@@ -294,6 +294,19 @@ function nextTaskStatements(db: D1Database, task: Task, id: string, schedule: Sc
   ];
 }
 
+/**
+ * 規則に合わせて日付を選ぶときの、最初の日。ふだんは今日である。
+ * 前の回があれば、その回の日付と完了した日の両方より後にする。済ませた回をもう一度出さないためである。
+ */
+export async function earliestDate(db: D1Database, task: Task, now: Date): Promise<string> {
+  const today = tokyoDate(now);
+  if (!task.previous_task_id) return today;
+  const occurred = await db.prepare("SELECT occurs_on FROM task WHERE id = ?").bind(task.previous_task_id).first<string>("occurs_on");
+  // 次の回は、前の回を完了にしたときにできる。
+  const after = [tokyoDate(new Date(task.created_at)), occurred ?? ""].sort().at(-1)!;
+  return [today, addDays(after, 1)].sort().at(-1)!;
+}
+
 /** 完了を取り消すときに扱う次の回。untouched は、できてから何も変わっていないこと。無ければ null。 */
 export async function findNextTask(db: D1Database, task: Task): Promise<{ id: string; untouched: boolean } | null> {
   const row = await db
@@ -306,12 +319,17 @@ export async function findNextTask(db: D1Database, task: Task): Promise<{ id: st
 /**
  * 完了を取り消すとき、同じ繰り返しが2つに分かれないようにする。
  * 次の回に触っていなければ次の回を消し、触っていれば戻すタスクの繰り返しを外す。
+ * 完了した後に繰り返しを外してあれば、続きは次の回だけが持つので、次の回を残す。
  */
 async function rejoinStatements(db: D1Database, task: Task): Promise<D1PreparedStatement[]> {
   const next = await findNextTask(db, task);
   if (!next) return [];
-  if (next.untouched) return deleteStatements(db, next.id);
-  return [db.prepare("UPDATE task SET recurrence = NULL, occurs_on = NULL, show_from = NULL WHERE id = ?").bind(task.id)];
+  if (next.untouched && task.recurrence) return deleteStatements(db, next.id);
+  return [
+    db.prepare("UPDATE task SET recurrence = NULL, occurs_on = NULL, show_from = NULL WHERE id = ?").bind(task.id),
+    // つながりも外す。残すと、戻したタスクにまた繰り返しを付けたとき、次の回を作れない。
+    db.prepare("UPDATE task SET previous_task_id = NULL WHERE id = ?").bind(next.id),
+  ];
 }
 
 /**
@@ -354,7 +372,7 @@ export async function updateTask(
         statements.push(...nextTaskStatements(db, finished, nextId, schedule, now, operator));
       }
     }
-    if (move.from === "done" && task.recurrence) statements.push(...(await rejoinStatements(db, task)));
+    if (move.from === "done") statements.push(...(await rejoinStatements(db, task)));
     statements.push(...moveStatements(db, move, now));
   }
   const results = await db.batch(statements);

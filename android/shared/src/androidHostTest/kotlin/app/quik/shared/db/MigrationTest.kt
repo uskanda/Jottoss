@@ -110,6 +110,38 @@ class MigrationTest {
         }
 
     @Test
+    fun version3TasksAndUnsentChangesStay() =
+        runBlocking {
+            val file = File(context.cacheDir, "v3.db").apply { delete() }
+            create(file, 3) { sqlite ->
+                sqlite.execSQL(
+                    "INSERT INTO task (id, title, memo, status, hardDue, softTarget, tags, createdAt, sourceMemoId) " +
+                        "VALUES ('t1', '仏花を買う', NULL, 'active', '2027-01-19', NULL, '家', '2026-12-29T00:00:00.000Z', NULL)",
+                )
+                sqlite.execSQL(
+                    "INSERT INTO outbox (kind, targetId, payload, createdAt) VALUES ('PATCH_TASK', 't1', '{\"status\":\"done\"}', 50)",
+                )
+            }
+
+            val db = open(file)
+            try {
+                val task = db.taskDao().get("t1")!!
+                assertEquals("2027-01-19", task.hardDue)
+                assertNull(task.recurrenceLabel)
+                assertEquals(
+                    OutboxKind.PATCH_TASK,
+                    db
+                        .outboxDao()
+                        .all()
+                        .single()
+                        .kind,
+                )
+            } finally {
+                db.close()
+            }
+        }
+
+    @Test
     fun version1MemosComeThroughBothSteps() =
         runBlocking {
             val file = File(context.cacheDir, "v1.db").apply { delete() }

@@ -25,6 +25,7 @@ import {
   countUpcoming,
   createTask,
   deleteTask,
+  earliestDate,
   findNextTask,
   findTaskFromMemo,
   getTask,
@@ -89,6 +90,8 @@ export function createApp(deps: Deps) {
     if (!calendar || !linked) return true;
     try {
       await calendar.remove(eventIdFor(taskId));
+      // 書いた記録も消す。この後タスクを消せずに残ったら、次の同期で予定を書き直せる。
+      await env.DB.prepare("DELETE FROM calendar_link WHERE task_id = ?").bind(taskId).run();
       return true;
     } catch (error) {
       console.error(`カレンダーの予定を消せなかった: ${taskId}`, error);
@@ -141,7 +144,7 @@ export function createApp(deps: Deps) {
     const { recurrence, ...rest } = change;
     const { hard_due, soft_target } = change.fields;
     if (recurrence !== undefined || hard_due !== undefined || soft_target !== undefined) {
-      const schedule = planSchedule(task, { hard_due, soft_target, recurrence }, tokyoDate(now));
+      const schedule = planSchedule(task, { hard_due, soft_target, recurrence }, await earliestDate(c.env.DB, task, now));
       if (typeof schedule === "string") return c.json({ error: schedule }, 400);
       rest.schedule = schedule;
     }

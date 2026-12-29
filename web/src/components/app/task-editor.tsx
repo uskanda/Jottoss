@@ -10,7 +10,7 @@ import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
 import { api, UiError } from "@/lib/api";
-import { fromRepeatForm, toRepeatForm, waitingUntil } from "@/lib/recurrence";
+import { scheduleChange, toRepeatForm, waitingUntil } from "@/lib/recurrence";
 import { splitTags } from "@/lib/tags";
 import type { DateField, Task, TaskChange, TaskStatus } from "@/lib/types";
 import { useApp } from "./app-provider";
@@ -65,21 +65,19 @@ function EditorForm({ task, onSaved, onClose }: { task: Task; onSaved: () => voi
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    const recurrence = fromRepeatForm(repeat);
-    if (typeof recurrence === "string") return setError(recurrence);
+    const schedule = scheduleChange(task, { hard_due: hardDue || null, soft_target: softTarget || null }, repeat);
+    if (typeof schedule === "string") return setError(schedule);
     const next = {
       title: title.trim(),
       memo: memo.trim() || null,
-      hard_due: hardDue || null,
-      soft_target: softTarget || null,
       project_id: projectId || null,
     };
-    const change: TaskChange = Object.fromEntries(
-      Object.entries(next).filter(([key, value]) => value !== task[key as keyof typeof next]),
-    );
+    const change: TaskChange = {
+      ...Object.fromEntries(Object.entries(next).filter(([key, value]) => value !== task[key as keyof typeof next])),
+      ...schedule,
+    };
     const tags = splitTags(tagsText);
     if (tags.join("\n") !== task.tags.join("\n")) change.tags = tags;
-    if (JSON.stringify(recurrence) !== JSON.stringify(fromRepeatForm(toRepeatForm(task)))) change.recurrence = recurrence;
     if (Object.keys(change).length === 0) return onClose();
     setSaving(true);
     try {
