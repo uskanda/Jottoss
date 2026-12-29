@@ -1,5 +1,6 @@
 "use client";
 
+import { ChevronDown } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
@@ -26,14 +27,20 @@ export function HomeView() {
   const pathname = usePathname();
   const project = useSearchParams().get("project");
   const [tasks, setTasks] = useState<Task[] | null>(null);
+  const [upcoming, setUpcoming] = useState<Task[]>([]);
   const [pending, setPending] = useState<NewTask[]>([]);
   const outbox = useSyncExternalStore(onOutboxChange, readOutbox, serverOutbox);
   const { leaving, start, cancel, finish } = useLeaving();
   const mounted = useRef(true);
 
   const read = useCallback(async () => {
-    const [data] = await Promise.all([api.listTasks(project ? { status: "active", project } : {}), loadProjects()]);
+    const [data, later] = await Promise.all([
+      api.listTasks(project ? { status: "active", project } : {}),
+      api.listTasks(project ? { upcoming: "1", project } : { upcoming: "1" }),
+      loadProjects(),
+    ]);
     return () => {
+      setUpcoming(later.tasks);
       setTasks(data.tasks);
       setDormantCount(data.dormant_count);
     };
@@ -99,9 +106,14 @@ export function HomeView() {
   const complete = async (task: Task) => {
     start(task.id);
     try {
-      await api.updateTask(task.id, { status: "done" });
-      finish(task.id, () => changeTasks((list) => list.filter((t) => t.id !== task.id)));
-      toast("完了にしました", {
+      const { next } = await api.updateTask(task.id, { status: "done" });
+      finish(task.id, () => {
+        changeTasks((list) => list.filter((t) => t.id !== task.id));
+        setUpcoming((list) => list.filter((t) => t.id !== task.id));
+        if (next) load(); // 次の回が、今やるかこれから出るものに入る
+      });
+      const date = next?.recurrence && next[next.recurrence.date_field];
+      toast(date ? `完了にしました。次は ${date} です` : task.recurrence ? "完了にしました。繰り返しはこれで終わりです" : "完了にしました", {
         action: {
           label: "元に戻す",
           onClick: () => {
@@ -167,7 +179,39 @@ export function HomeView() {
               : "今やるものはありません。思いついたら1行で入れてください。"
             : null}
       </StatusText>
+      {upcoming.length > 0 && <Upcoming tasks={upcoming} leaving={leaving} onChanged={load} onComplete={complete} />}
     </section>
+  );
+}
+
+/** 繰り返しの、まだ今やるに出ていない回。見たいときだけ開く。早めに済ませたら、ここから完了にできる。 */
+function Upcoming({ tasks, leaving, onChanged, onComplete }: {
+  tasks: Task[];
+  leaving: ReadonlySet<string>;
+  onChanged: () => void;
+  onComplete: (task: Task) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="mt-4">
+      <Button variant="ghost" className="text-muted-foreground" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <ChevronDown aria-hidden className={open ? "rotate-180" : undefined} />
+        これから出る繰り返し {tasks.length}件
+      </Button>
+      {open && (
+        <ul aria-label="これから出る繰り返し">
+          {tasks.map((task) => (
+            <TaskRow
+              key={task.id}
+              task={task}
+              leaving={leaving.has(task.id)}
+              onChanged={onChanged}
+              leading={<CheckButton title={task.title} disabled={leaving.has(task.id)} onClick={() => onComplete(task)} />}
+            />
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }
 

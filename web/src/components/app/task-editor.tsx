@@ -10,9 +10,11 @@ import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
 import { api, UiError } from "@/lib/api";
+import { fromRepeatForm, toRepeatForm, waitingUntil } from "@/lib/recurrence";
 import { splitTags } from "@/lib/tags";
-import type { Task, TaskChange, TaskStatus } from "@/lib/types";
+import type { DateField, Task, TaskChange, TaskStatus } from "@/lib/types";
 import { useApp } from "./app-provider";
+import { RepeatField } from "./repeat-field";
 import { TagField } from "./tag-field";
 
 type Editing = { task: Task; onSaved: () => void } | null;
@@ -38,6 +40,7 @@ function EditorForm({ task, onSaved, onClose }: { task: Task; onSaved: () => voi
   const [memo, setMemo] = useState(task.memo ?? "");
   const [hardDue, setHardDue] = useState(task.hard_due ?? "");
   const [softTarget, setSoftTarget] = useState(task.soft_target ?? "");
+  const [repeat, setRepeat] = useState(() => toRepeatForm(task));
   const [projectId, setProjectId] = useState(task.project_id ?? "");
   const [tagsText, setTagsText] = useState(task.tags.join(" "));
   const [error, setError] = useState<string | null>(null);
@@ -47,8 +50,23 @@ function EditorForm({ task, onSaved, onClose }: { task: Task; onSaved: () => voi
   // アーカイブしたプロジェクトは、今そのタスクが入っているときと、選んだ後にアーカイブされたときだけ選択肢に残す。
   const options = projects.filter((p) => p.status === "active" || p.id === task.project_id || p.id === projectId);
 
+  /** 日付の種類を変えたら、入れてある日付もその欄に移す。移す先にもう日付があれば、そのままにする。 */
+  const changeField = (field: DateField) => {
+    setRepeat((r) => ({ ...r, field }));
+    if (field === "hard_due" && !hardDue) {
+      setHardDue(softTarget);
+      setSoftTarget("");
+    }
+    if (field === "soft_target" && !softTarget) {
+      setSoftTarget(hardDue);
+      setHardDue("");
+    }
+  };
+
   const submit = async (event: FormEvent) => {
     event.preventDefault();
+    const recurrence = fromRepeatForm(repeat);
+    if (typeof recurrence === "string") return setError(recurrence);
     const next = {
       title: title.trim(),
       memo: memo.trim() || null,
@@ -61,12 +79,14 @@ function EditorForm({ task, onSaved, onClose }: { task: Task; onSaved: () => voi
     );
     const tags = splitTags(tagsText);
     if (tags.join("\n") !== task.tags.join("\n")) change.tags = tags;
+    if (JSON.stringify(recurrence) !== JSON.stringify(fromRepeatForm(toRepeatForm(task)))) change.recurrence = recurrence;
     if (Object.keys(change).length === 0) return onClose();
     setSaving(true);
     try {
-      await api.updateTask(task.id, change);
+      const { task: saved } = await api.updateTask(task.id, change);
+      const from = waitingUntil(saved);
       onClose();
-      toast("直しました");
+      toast(from ? `直しました。${from} から今やるに出ます` : "直しました");
       onSaved();
     } catch (e) {
       // 入れた内容は残し、ダイアログの中で理由を伝える。
@@ -83,7 +103,7 @@ function EditorForm({ task, onSaved, onClose }: { task: Task; onSaved: () => voi
     try {
       await api.updateTask(task.id, { status: "dropped" });
       onClose();
-      toast("捨てました。やらないと決められました", {
+      toast(task.recurrence ? "捨てました。繰り返しも終わりにしました" : "捨てました。やらないと決められました", {
         action: {
           label: "元に戻す",
           // 捨てたものから戻せる先は今やるだけである（src/domain/task.ts の遷移表）。
@@ -124,7 +144,7 @@ function EditorForm({ task, onSaved, onClose }: { task: Task; onSaved: () => voi
             {task.source_memo_id
               ? `「${task.title}」を消して、ToDo にする前のメモに戻します。`
               : `「${task.title}」を消して、タイトルだけをメモに残します。`}
-            メモ欄・期限・プロジェクト・タグは消え、元に戻せません。直しかけの内容も保存しません。
+            メモ欄・期限・繰り返し・プロジェクト・タグは消え、元に戻せません。直しかけの内容も保存しません。
           </DialogDescription>
         </DialogHeader>
         {error && (
@@ -148,7 +168,7 @@ function EditorForm({ task, onSaved, onClose }: { task: Task; onSaved: () => voi
     <form onSubmit={submit} autoComplete="off" className="grid gap-4">
       <DialogHeader>
         <DialogTitle>タスクを直す</DialogTitle>
-        <DialogDescription className="sr-only">タイトル・メモ・期限・プロジェクト・タグを直す</DialogDescription>
+        <DialogDescription className="sr-only">タイトル・メモ・期限・繰り返し・プロジェクト・タグを直す</DialogDescription>
       </DialogHeader>
 
       <Field label="タイトル" htmlFor={`${id}-title`}>
@@ -170,6 +190,8 @@ function EditorForm({ task, onSaved, onClose }: { task: Task; onSaved: () => voi
           ハード期限は本当の締切です。付けたタスクは寝かせに移りません。
         </p>
       </div>
+
+      <RepeatField value={repeat} onChange={setRepeat} onFieldChange={changeField} />
 
       <Field label="プロジェクト" htmlFor={`${id}-project`}>
         <NativeSelect id={`${id}-project`} value={projectId} onChange={(e) => setProjectId(e.target.value)}>
