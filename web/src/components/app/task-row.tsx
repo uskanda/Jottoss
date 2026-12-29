@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, Plus, X } from "lucide-react";
+import { CalendarPlus, Check, Plus, X } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
@@ -94,17 +94,18 @@ export function StatusBadge({ children }: { children: ReactNode }) {
   );
 }
 
-/** 承認待ちのタグの提案。薄いチップで出し、押すと付く。無視しても害はない。 */
+/** 承認待ちの提案。タグと、タイトルの日付の語から読んだ日付。薄いチップで出し、押すと付く。無視しても害はない。 */
 function SuggestionChips({ task, onChanged }: { task: Task; onChanged: () => void }) {
   const { showError } = useApp();
   const [busy, setBusy] = useState<string | null>(null);
-  if (!task.suggested_tags.length) return null;
+  const date = task.date_suggestion;
+  if (!task.suggested_tags.length && !date) return null;
 
-  const resolve = async (tag: string, action: "accept" | "dismiss") => {
-    setBusy(tag);
+  const run = async (key: string, send: () => Promise<unknown>, done: string) => {
+    setBusy(key);
     try {
-      await api.resolveSuggestion(task.id, action, tag);
-      toast(action === "accept" ? `#${tag} を付けました` : `#${tag} の提案を消しました`);
+      await send();
+      toast(done);
       onChanged();
     } catch (e) {
       showError(e);
@@ -112,31 +113,73 @@ function SuggestionChips({ task, onChanged }: { task: Task; onChanged: () => voi
       setBusy(null);
     }
   };
+  const resolveTag = (tag: string, action: "accept" | "dismiss") =>
+    run(tag, () => api.resolveSuggestion(task.id, action, tag), action === "accept" ? `#${tag} を付けました` : `#${tag} の提案を消しました`);
+  // タグの名前とぶつからないよう、日付のチップの印は空の文字列にする。
+  const dateLabel = date && `${date.field === "hard_due" ? "期限" : "目安"} ${date.date}`;
+  const resolveDate = (action: "accept" | "dismiss") =>
+    run("", () => api.resolveDateSuggestion(task.id, action), action === "accept" ? `${dateLabel} を付けました` : "日付の候補を消しました");
 
   return (
-    <div role="group" aria-label={`「${task.title}」へのタグの提案`} className="flex flex-wrap gap-2 pb-2 pl-12">
+    <div role="group" aria-label={`「${task.title}」への提案`} className="flex flex-wrap gap-2 pb-2 pl-12">
+      {date && (
+        <Chip
+          label={dateLabel!}
+          icon={<CalendarPlus aria-hidden className="size-4" />}
+          acceptLabel={`${dateLabel} を付ける（「${date.phrase}」から）`}
+          dismissLabel="日付の候補を消す"
+          disabled={busy === ""}
+          onAccept={() => resolveDate("accept")}
+          onDismiss={() => resolveDate("dismiss")}
+        />
+      )}
       {task.suggested_tags.map((tag) => (
-        <span key={tag} className="inline-flex items-center rounded-full border border-dashed border-input text-sm text-muted-foreground">
-          <button
-            type="button"
-            disabled={busy === tag}
-            onClick={() => resolve(tag, "accept")}
-            aria-label={`#${tag} を付ける`}
-            className="inline-flex h-tap items-center gap-1 rounded-l-full pr-1 pl-3 hover:text-foreground"
-          >
-            <Plus aria-hidden className="size-4" />#{tag}
-          </button>
-          <button
-            type="button"
-            disabled={busy === tag}
-            onClick={() => resolve(tag, "dismiss")}
-            aria-label={`#${tag} の提案を消す`}
-            className="grid size-tap place-items-center rounded-r-full hover:text-foreground"
-          >
-            <X aria-hidden className="size-4" />
-          </button>
-        </span>
+        <Chip
+          key={tag}
+          label={`#${tag}`}
+          icon={<Plus aria-hidden className="size-4" />}
+          acceptLabel={`#${tag} を付ける`}
+          dismissLabel={`#${tag} の提案を消す`}
+          disabled={busy === tag}
+          onAccept={() => resolveTag(tag, "accept")}
+          onDismiss={() => resolveTag(tag, "dismiss")}
+        />
       ))}
     </div>
+  );
+}
+
+/** 提案の1つ。左を押すと付き、右の × で消す。 */
+function Chip(props: {
+  label: string;
+  icon: ReactNode;
+  acceptLabel: string;
+  dismissLabel: string;
+  disabled: boolean;
+  onAccept: () => void;
+  onDismiss: () => void;
+}) {
+  return (
+    <span className="inline-flex items-center rounded-full border border-dashed border-input text-sm text-muted-foreground">
+      <button
+        type="button"
+        disabled={props.disabled}
+        onClick={props.onAccept}
+        aria-label={props.acceptLabel}
+        className="inline-flex h-tap items-center gap-1 rounded-l-full pr-1 pl-3 hover:text-foreground"
+      >
+        {props.icon}
+        {props.label}
+      </button>
+      <button
+        type="button"
+        disabled={props.disabled}
+        onClick={props.onDismiss}
+        aria-label={props.dismissLabel}
+        className="grid size-tap place-items-center rounded-r-full hover:text-foreground"
+      >
+        <X aria-hidden className="size-4" />
+      </button>
+    </span>
   );
 }

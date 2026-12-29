@@ -20,6 +20,8 @@ const INSTRUCTIONS = `Jottoss は、続けることを最優先にした本人�
 - 週次レビューでは、寝かせ・いつかのタスクを「続ける」「いつか」「捨てる」に仕分ける。捨てることは成功として扱う。
 - 繰り返しは recurrence で指定する。完了にすると次の回のタスクができ、応答の next に入る。次の回は、その日が来るまで今やるに出ない（list_tasks の upcoming で見られる）。
 - 繰り返しのタスクを捨てると、繰り返しも終わる。やらなかった回は、完了にせず skip_occurrence で飛ばす。
+- 日付は YYYY-MM-DD のほか、「明日」「金曜」「来週金曜」「12/31」「月末」のような語でも渡せる。サーバーが今日を基準に読むので、自分で日付を計算しない。
+- タイトルに日付の語があると、タスクの date_suggestion に候補（field と date）が入る。候補は確定ではない。付けるか消すかは本人がアプリで決める。本人が日付を言ったときは、hard_due か soft_target に直接入れる。
 - 繰り返さないタスクにも、今やるに出す日（show_from）を付けられる。その日までは今やるに出ず、寝かせの7日もその日から数える。
 - タグは suggest_tags で提案できる。承認と却下は本人がアプリで行う。
 - タスクの id は、完全な id か末尾6文字で指定できる。プロジェクトは名前か、1つに決まる名前の一部で指定できる。
@@ -35,6 +37,11 @@ const INSTRUCTIONS = `Jottoss は、続けることを最優先にした本人�
 class ToolError extends Error {}
 
 const DATE = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe("YYYY-MM-DD（日本時間）");
+/** タスクの日付。サーバーが日付の語も読むので、相対的な日付は語のまま渡せる。 */
+const TASK_DATE = z
+  .string()
+  .min(1)
+  .describe("YYYY-MM-DD（日本時間）。本人が「明日」「来週金曜」「12/31」「月末」のように言ったときは、計算せずにその語のまま渡す");
 const RECURRENCE = z
   .object({
     unit: z.enum(["day", "week", "month", "year"]),
@@ -199,9 +206,9 @@ export function mcpServer(api: CallApi): McpServer {
       inputSchema: z.object({
         title: z.string().min(1),
         memo: z.string().optional(),
-        hard_due: DATE.optional().describe("本当の締切。YYYY-MM-DD"),
-        soft_target: DATE.optional().describe("目安の日。YYYY-MM-DD"),
-        show_from: DATE.optional().describe("今やるに出す日。その日までは今やるに出ない。hard_due より後にはできない。繰り返しには使えない（recurrence.lead_days で決める）"),
+        hard_due: TASK_DATE.optional().describe("本当の締切。YYYY-MM-DD か、明日・来週金曜・12/31・月末 のような語（語は計算せずにそのまま渡す）"),
+        soft_target: TASK_DATE.optional().describe("目安の日。YYYY-MM-DD か、日付の語"),
+        show_from: TASK_DATE.optional().describe("今やるに出す日。その日までは今やるに出ない。hard_due より後にはできない。繰り返しには使えない（recurrence.lead_days で決める）"),
         project: z.string().optional().describe("プロジェクトの名前"),
         tags: z.array(z.string()).optional().describe("タグの名前。本人が言ったときだけ付ける"),
         recurrence: RECURRENCE.optional(),
@@ -225,9 +232,9 @@ export function mcpServer(api: CallApi): McpServer {
         id: TASK_ID,
         title: z.string().min(1).optional(),
         memo: z.string().nullable().optional(),
-        hard_due: DATE.nullable().optional(),
-        soft_target: DATE.nullable().optional(),
-        show_from: DATE.nullable().optional().describe("今やるに出す日。null でいつも出す。繰り返しのタスクには使えない"),
+        hard_due: TASK_DATE.nullable().optional(),
+        soft_target: TASK_DATE.nullable().optional(),
+        show_from: TASK_DATE.nullable().optional().describe("今やるに出す日。null でいつも出す。繰り返しのタスクには使えない"),
         project: z.string().nullable().optional().describe("プロジェクトの名前。null で未分類にする"),
         tags: z.array(z.string()).optional(),
         recurrence: RECURRENCE.nullable().optional().describe("繰り返しの規則。null で繰り返しをやめる"),

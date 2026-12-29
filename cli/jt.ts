@@ -18,6 +18,7 @@ type Task = {
   project_id: string | null;
   tags: string[];
   suggested_tags: string[];
+  date_suggestion: { field: string; date: string; phrase: string } | null;
 };
 type Project = { id: string; name: string; status: string; tags: string[]; active_count: number };
 type ReviewTask = Task & { reviewed: boolean };
@@ -33,7 +34,7 @@ type Memo = {
 
 const USAGE = `使い方:
   jt add <タイトル> [--due 日付] [--soft 日付] [--show 日付] [--project 名前] [--tag 名前]...
-                       投入する（--due はハード期限、--soft は目安。日付は YYYY-MM-DD。
+                       投入する（--due はハード期限、--soft は目安。日付は下の「日付」を見る。
                        --show は今やるに出す日で、その日まで一覧に出ない。繰り返しには使えない）
          [--repeat 規則] [--hard|--soft-date] [--until 日付] [--from 日付] [--lead 日数]
                        繰り返しにする（下の「繰り返し」を見る）
@@ -47,6 +48,7 @@ const USAGE = `使い方:
                        直す。--tag は付け直しで、書いたタグだけが残る
   jt review            今週のレビュー（続ける / いつか / 捨てる）
   jt done <id>         完了にする。繰り返しなら次の回ができる（id は一覧に出る末尾6文字でよい）
+  jt date <id> [--dismiss]  タイトルから読んだ日付の候補を付ける（--dismiss は候補を消す）
   jt skip <id> [--undo]  繰り返しのこの回を飛ばす（完了にせず、日付を次の回へ進める。--undo で直前に飛ばしたのを戻す）
   jt drop <id>         捨てる（データは残る。探すと見つかり、jt restore で戻せる）
   jt restore <id>      今やるに戻す（捨てた・完了・寝かせ・いつかから）
@@ -70,6 +72,11 @@ const USAGE = `使い方:
   jt backup            毎日の処理がクラウド（R2）に置いたバックアップの一覧（新しい30日分）
   jt backup get <日付> [--out ファイル]   その日のバックアップを取り出す
   jt backup now        今すぐ1つ置く（その日のものを置き換える）
+
+日付: YYYY-MM-DD のほか、明日、明後日、金曜、来週金曜、12/31、3月15日、月末、来月末、週末、3日後 のように書ける。
+  読むのはサーバーで、今日（日本時間）を基準にする。--due・--soft・--show で使える。
+  タイトルにこうした語があると、日付の候補として出る。「まで」「〆」「締切」があれば期限、無ければ目安の候補になる。
+  候補は jt date <id> で付けるまで、日付にならない。タイトルは書き換えない。
 
 繰り返し: --repeat に次のように書く。完了にすると次の回ができ、その日が来ると今やるに出る。
   毎日、平日、毎週土曜、月・水、毎月19日、毎月末日、毎年10月31日
@@ -148,8 +155,11 @@ function line(task: Task): string {
   if (task.hard_due) parts.push(`期限 ${task.hard_due}`);
   if (task.soft_target) parts.push(`目安 ${task.soft_target}`);
   if (task.recurrence_label) parts.push(`繰り返し ${task.recurrence_label}`);
+  if (task.date_suggestion) parts.push(`日付の候補 ${dateSuggested(task.date_suggestion)}`);
   return parts.join("  ");
 }
+
+const dateSuggested = (s: { field: string; date: string }) => `${s.field === "hard_due" ? "期限" : "目安"} ${s.date}`;
 
 function takeOption(args: string[], name: string): string | undefined {
   const i = args.indexOf(name);
@@ -244,6 +254,11 @@ async function add(config: Config, args: string[]) {
   if (!title) throw new CliError("タイトルを書く。例: jt add 税金の書類を出す");
   const { task } = await api<{ task: Task }>(config, "POST", "/api/tasks", { title, hard_due, soft_target, show_from, project_id, tags, recurrence });
   console.log(`入れました: ${line(task)}${whenShown(task)}`);
+  const suggested = task.date_suggestion;
+  if (suggested) {
+    console.log(`「${suggested.phrase}」を ${dateSuggested(suggested)} と読みました。まだ付けていません。`);
+    console.log(`付ける: jt date ${shortId(task.id)}   候補を消す: jt date ${shortId(task.id)} --dismiss`);
+  }
 }
 
 async function ls(config: Config, args: string[]) {
@@ -289,6 +304,16 @@ async function done(config: Config, args: string[]) {
   console.log(`完了にしました: ${line(updated)}`);
   if (next) console.log(`次の回: ${line(next)}${whenShown(next)}`);
   else if (updated.recurrence) console.log("終了日になったので、繰り返しはこれで終わりです。");
+}
+
+/** タイトルから読んだ日付の候補を、付けるか消す。 */
+async function date(config: Config, args: string[]) {
+  const dismiss = takeFlag(args, "--dismiss");
+  const task = await resolveTask(config, args[0]);
+  if (!task.date_suggestion) throw new CliError("このタスクに日付の候補は無い");
+  const { task: updated } = await api<{ task: Task }>(config, "POST", `/api/tasks/${task.id}/date-suggestion/${dismiss ? "dismiss" : "accept"}`);
+  await loadProjects(config);
+  console.log(`${dismiss ? "候補を消しました" : "付けました"}: ${line(updated)}`);
 }
 
 async function skip(config: Config, args: string[]) {
@@ -584,6 +609,7 @@ async function main(argv: string[]) {
     edit,
     review,
     done,
+    date,
     skip,
     drop,
     restore,

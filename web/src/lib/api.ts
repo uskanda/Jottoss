@@ -87,6 +87,9 @@ export const api = {
   createTask: (task: NewTask) => request<{ task: Task }>("POST", "/api/tasks", task),
   /** next は、繰り返しのタスクを完了にしてできた次の回。 */
   updateTask: (id: string, change: TaskChange) => request<{ task: Task; next: Task | null }>("PATCH", `/api/tasks/${id}`, change),
+  /** タイトルから読んだ日付の候補を、付けるか消す。 */
+  resolveDateSuggestion: (id: string, action: "accept" | "dismiss") =>
+    request<{ task: Task }>("POST", `/api/tasks/${id}/date-suggestion/${action}`, {}),
   /** 繰り返しのこの回を飛ばす。undo は、直前に飛ばしたのを戻す。 */
   skipTask: (id: string, undo = false) => request<{ task: Task }>("POST", `/api/tasks/${id}/skip`, undo ? { undo: true } : {}),
   resolveSuggestion: (id: string, action: "accept" | "dismiss", tag: string) =>

@@ -1,4 +1,6 @@
+import { suggestDate } from "./domain/dateword";
 import { newId } from "./domain/id";
+import type { DateSuggestion } from "./domain/dateword";
 import { nextSchedule, recurrenceLabel, type Recurrence, type Schedule } from "./domain/recurrence";
 import {
   planMove,
@@ -93,11 +95,11 @@ function touches(move: Move): boolean {
   return move.actor === "user" || (move.actor === "claude" && move.to === "active");
 }
 
-/** タスクを読む SELECT。tags・suggested_tags・recurrence は JSON の文字列で、toTask で値に直す。 */
+/** タスクを読む SELECT。tags・suggested_tags・recurrence・date_suggestion は JSON の文字列で、toTask で値に直す。 */
 export const TASK_COLUMNS = `task.*, ${tagsColumn("task")} AS tags, ${tagsColumn("task", "suggested")} AS suggested_tags`;
 
-type Encoded = "tags" | "suggested_tags" | "recurrence" | "recurrence_label";
-export type TaskRow = Omit<Task, Encoded> & { tags: string; suggested_tags: string; recurrence: string | null };
+type Encoded = "tags" | "suggested_tags" | "recurrence" | "recurrence_label" | "date_suggestion";
+export type TaskRow = Omit<Task, Encoded> & { tags: string; suggested_tags: string; recurrence: string | null; date_suggestion: string | null };
 
 export function toTask<R extends TaskRow>(row: R): Omit<R, Encoded> & Pick<Task, Encoded> {
   const recurrence = row.recurrence === null ? null : (JSON.parse(row.recurrence) as Recurrence);
@@ -107,6 +109,7 @@ export function toTask<R extends TaskRow>(row: R): Omit<R, Encoded> & Pick<Task,
     suggested_tags: JSON.parse(row.suggested_tags) as string[],
     recurrence,
     recurrence_label: recurrence && recurrenceLabel(recurrence),
+    date_suggestion: row.date_suggestion === null ? null : (JSON.parse(row.date_suggestion) as DateSuggestion),
   };
 }
 
@@ -119,6 +122,16 @@ function scheduleColumns(s: Schedule): Record<keyof Schedule, string | null> {
     occurs_on: s.occurs_on,
     show_from: s.show_from,
   };
+}
+
+/**
+ * タイトルの日付の語から、期限か目安の候補を作る。日付か繰り返しのあるタスクには作らない。
+ * 語は書いた日を基準に読むので、作ったときと、タイトルを直したときにだけ作る。
+ */
+function dateSuggestion(title: string, schedule: Pick<Schedule, "hard_due" | "soft_target" | "recurrence">, now: Date): string | null {
+  if (schedule.hard_due || schedule.soft_target || schedule.recurrence) return null;
+  const found = suggestDate(title, tokyoDate(now));
+  return found && JSON.stringify(found);
 }
 
 /** task に1行を足す。guard を渡すと、その条件を満たすときだけ足す。 */
@@ -154,6 +167,7 @@ export async function createTask(
       project_id: fields.project_id,
       source_memo_id: sourceMemoId,
       ...scheduleColumns(schedule),
+      date_suggestion: dateSuggestion(fields.title, schedule, now),
       last_touched_at: at,
       created_at: at,
       updated_at: at,
@@ -377,6 +391,13 @@ export async function updateTask(
   const at = now.toISOString();
   const statements: D1PreparedStatement[] = [];
   const values: Record<string, string | null> = { ...change.fields, ...(change.schedule && scheduleColumns(change.schedule)) };
+  const edited = { ...task, ...change.fields, ...change.schedule };
+  // 日付が付いたら候補は要らない。タイトルを直したら、その日を基準に読み直す。
+  if (edited.hard_due || edited.soft_target) {
+    if (task.date_suggestion) values.date_suggestion = null;
+  } else if (edited.title !== task.title) {
+    values.date_suggestion = dateSuggestion(edited.title, edited, now);
+  }
   const columns = Object.keys(values);
   let nextId: string | null = null;
   if (columns.length > 0 || change.tags) {
@@ -407,6 +428,12 @@ export async function updateTask(
   if (change.status !== undefined && results.at(-1)?.meta.changes === 0) return null;
   const [updated, next] = await Promise.all([getTask(db, task.id), nextId ? getTask(db, nextId) : null]);
   return updated && { task: updated, next };
+}
+
+/** 日付の候補を断る。本人の操作には数えないので、イベントも last_touched_at も書かない。 */
+export async function dismissDateSuggestion(db: D1Database, task: Task): Promise<Task> {
+  await db.prepare("UPDATE task SET date_suggestion = NULL WHERE id = ?").bind(task.id).run();
+  return (await getTask(db, task.id))!;
 }
 
 /** 飛ばすときに動かす列。 */

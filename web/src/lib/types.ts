@@ -39,6 +39,8 @@ export type Task = {
   project_id: string | null;
   tags: string[];
   suggested_tags: string[];
+  /** タイトルの日付の語から読んだ、期限か目安の候補。本人が付けるまで日付にはならない。 */
+  date_suggestion: { field: DateField; date: string; phrase: string } | null;
   /** 「ToDoにする」で作ったときの元のメモの id。 */
   source_memo_id: string | null;
   last_touched_at: string;

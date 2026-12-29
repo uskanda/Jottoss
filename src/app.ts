@@ -1,6 +1,7 @@
 import { createMcpHandler } from "@modelcontextprotocol/server";
 import { Hono, type Context, type Next } from "hono";
 import { accessAuth, type AccessKeys } from "./auth";
+import { readDateWord } from "./domain/dateword";
 import { isTaskStatus, type Operator, type TaskFields } from "./domain/task";
 import { parseRecurrence, planSchedule, type RecurrenceInput, type Schedule } from "./domain/recurrence";
 import { tokyoDate } from "./domain/time";
@@ -27,6 +28,7 @@ import {
   countUpcoming,
   createTask,
   deleteTask,
+  dismissDateSuggestion,
   earliestDate,
   findNextTask,
   findTaskFromMemo,
@@ -104,12 +106,12 @@ export function createApp(deps: Deps) {
   };
 
   app.post("/api/tasks", async (c) => {
-    const parsed = parseNewTask(await readJson(c.req.raw));
+    const now = deps.now();
+    const parsed = parseNewTask(await readJson(c.req.raw), tokyoDate(now));
     if (typeof parsed === "string") return c.json({ error: parsed }, 400);
     // 端末が id を決めて送ったものは、送り直しても同じ1件を返す。
     const sent = parsed.id ? await getTask(c.env.DB, parsed.id) : null;
     if (sent) return c.json({ task: sent });
-    const now = deps.now();
     if (await missingProject(c.env.DB, parsed.fields.project_id, now)) return c.json({ error: NO_PROJECT }, 400);
     const schedule = planSchedule(NO_SCHEDULE, { ...parsed.fields, recurrence: parsed.recurrence, show_from: parsed.show_from }, tokyoDate(now));
     if (typeof schedule === "string") return c.json({ error: schedule }, 400);
@@ -139,11 +141,11 @@ export function createApp(deps: Deps) {
   });
 
   app.patch("/api/tasks/:id", async (c) => {
-    const change = parseTaskChange(await readJson(c.req.raw));
+    const now = deps.now();
+    const change = parseTaskChange(await readJson(c.req.raw), tokyoDate(now));
     if (typeof change === "string") return c.json({ error: change }, 400);
     const task = await getTask(c.env.DB, c.req.param("id"));
     if (!task) return c.json({ error: NO_TASK }, 404);
-    const now = deps.now();
     if (await missingProject(c.env.DB, change.fields.project_id, now)) return c.json({ error: NO_PROJECT }, 400);
     const { recurrence, show_from, ...rest } = change;
     const { hard_due, soft_target } = change.fields;
@@ -163,6 +165,24 @@ export function createApp(deps: Deps) {
     if (updated.next?.hard_due) syncLater(c, updated.next.id);
     return c.json(updated);
   });
+
+  // タイトルの日付の語から読んだ候補を、本人が付けるか断る。付けると、その日付が期限か目安に入る。
+  for (const action of ["accept", "dismiss"] as const) {
+    app.post(`/api/tasks/:id/date-suggestion/${action}`, async (c) => {
+      const task = await getTask(c.env.DB, c.req.param("id"));
+      if (!task) return c.json({ error: NO_TASK }, 404);
+      const suggestion = task.date_suggestion;
+      if (!suggestion) return c.json({ error: "このタスクに日付の候補は無い" }, 404);
+      if (action === "dismiss") return c.json({ task: await dismissDateSuggestion(c.env.DB, task) });
+      const now = deps.now();
+      const dates = { [suggestion.field]: suggestion.date };
+      const schedule = planSchedule(task, dates, await earliestDate(c.env.DB, task, now));
+      if (typeof schedule === "string") return c.json({ error: schedule }, 400);
+      const updated = await updateTask(c.env.DB, task, { fields: dates, schedule }, "user", now, operator(c));
+      syncLater(c, task.id);
+      return c.json({ task: updated!.task });
+    });
+  }
 
   // 繰り返しの「この回を飛ばす」。完了の記録は作らず、日付を次の回へ進める。undo が true なら、直前に飛ばしたのを戻す。
   app.post("/api/tasks/:id/skip", async (c) => {
@@ -510,15 +530,22 @@ function parseSubscription(body: Body): Subscription | null {
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
-function parseDate(value: unknown): string | null | undefined {
+/**
+ * 日付を読む。読めなければ undefined。today を渡すと、「明日」「来週金曜」「12/31」「月末」のような日付の語も、
+ * その日を基準に読む（src/domain/dateword.ts）。
+ */
+function parseDate(value: unknown, today?: string): string | null | undefined {
   if (value === null) return null;
-  if (typeof value !== "string" || !DATE.test(value)) return undefined;
+  if (typeof value !== "string") return undefined;
+  if (!DATE.test(value)) return (today !== undefined && readDateWord(value, today)) || undefined;
   const d = new Date(`${value}T00:00:00Z`);
   return !Number.isNaN(d.getTime()) && d.toISOString().startsWith(value) ? value : undefined;
 }
 
+const DATE_ERROR = "YYYY-MM-DD か、明日・金曜・来週金曜・12/31・月末 のような語";
+
 /** 本文にある項目だけを読む。不正な値があればエラーの文を返す。 */
-function parseFields(body: Body): Partial<TaskFields> | string {
+function parseFields(body: Body, today: string): Partial<TaskFields> | string {
   const fields: Partial<TaskFields> = {};
   if ("title" in body) {
     const title = typeof body.title === "string" ? body.title.trim() : "";
@@ -528,8 +555,8 @@ function parseFields(body: Body): Partial<TaskFields> | string {
   if ("memo" in body) fields.memo = body.memo === null ? null : String(body.memo);
   for (const key of ["hard_due", "soft_target"] as const) {
     if (!(key in body)) continue;
-    const date = parseDate(body[key]);
-    if (date === undefined) return `${key} は YYYY-MM-DD か null で指定する`;
+    const date = parseDate(body[key], today);
+    if (date === undefined) return `${key} は ${DATE_ERROR}、または null で指定する`;
     fields[key] = date;
   }
   if ("project_id" in body) {
@@ -547,16 +574,16 @@ const ULID = /^[0-9A-HJKMNP-TV-Z]{26}$/;
  */
 type RecurrenceChange = { recurrence?: RecurrenceInput | null; show_from?: string | null };
 
-function parseNewTask(body: Body): ({ fields: TaskFields; tags: string[]; id?: string } & RecurrenceChange) | string {
+function parseNewTask(body: Body, today: string): ({ fields: TaskFields; tags: string[]; id?: string } & RecurrenceChange) | string {
   if (body.id !== undefined && (typeof body.id !== "string" || !ULID.test(body.id))) return "id は ULID で指定する";
-  const change = parseTaskChange({ ...body, status: undefined, title: body.title ?? "" });
+  const change = parseTaskChange({ ...body, status: undefined, title: body.title ?? "" }, today);
   if (typeof change === "string") return change;
   const fields = { memo: null, hard_due: null, soft_target: null, project_id: null, ...change.fields };
   return { fields: { ...fields, title: fields.title! }, tags: change.tags ?? [], id: body.id, recurrence: change.recurrence, show_from: change.show_from };
 }
 
-function parseTaskChange(body: Body): (TaskChange & RecurrenceChange) | string {
-  const fields = parseFields(body);
+function parseTaskChange(body: Body, today: string): (TaskChange & RecurrenceChange) | string {
+  const fields = parseFields(body, today);
   if (typeof fields === "string") return fields;
   const change: TaskChange & RecurrenceChange = { fields };
   if (body.recurrence !== undefined) {
@@ -565,8 +592,8 @@ function parseTaskChange(body: Body): (TaskChange & RecurrenceChange) | string {
     change.recurrence = recurrence;
   }
   if (body.show_from !== undefined) {
-    const date = parseDate(body.show_from);
-    if (date === undefined) return "show_from は YYYY-MM-DD か null で指定する";
+    const date = parseDate(body.show_from, today);
+    if (date === undefined) return `show_from は ${DATE_ERROR}、または null で指定する`;
     change.show_from = date;
   }
   if ("tags" in body) {
