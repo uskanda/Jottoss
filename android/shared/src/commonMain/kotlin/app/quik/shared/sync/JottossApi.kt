@@ -144,6 +144,12 @@ interface JottossApi {
     /** Deletes a task and keeps only its title as a memo, or goes back to the memo it was made from. */
     suspend fun taskToMemo(id: String): TaskMemo
 
+    /** Moves a repeating task to its next occurrence without completing it; [undo] takes the last skip back. */
+    suspend fun skipTask(
+        id: String,
+        undo: Boolean = false,
+    ): Task
+
     suspend fun search(query: String): SearchAnswer
 }
 
@@ -286,6 +292,17 @@ class HttpJottossApi(
         val answer = call(TaskMemoAnswer.serializer(), HttpMethod.Post, "/api/tasks/${id.encodeURLPathPart()}/memo", buildJsonObject {})
         return TaskMemo(answer.memo, answer.created)
     }
+
+    override suspend fun skipTask(
+        id: String,
+        undo: Boolean,
+    ): Task =
+        call(
+            TaskAnswer.serializer(),
+            HttpMethod.Post,
+            "/api/tasks/${id.encodeURLPathPart()}/skip",
+            buildJsonObject { put("undo", undo) },
+        ).task
 
     override suspend fun search(query: String): SearchAnswer =
         call(SearchAnswer.serializer(), HttpMethod.Get, "/api/search", query = mapOf("q" to query))

@@ -196,6 +196,7 @@ class FakeJottossApi : JottossApi {
                 task.copy(status = TaskStatus.entries.first { it.name.lowercase() == status })
         }
         fields["title"]?.jsonPrimitive?.contentOrNull?.let { task = task.copy(title = it) }
+        fields["show_from"]?.let { task = task.copy(showFrom = it.jsonPrimitive.contentOrNull) }
         tasks[id] = task
         return task
     }
@@ -213,6 +214,22 @@ class FakeJottossApi : JottossApi {
             return TaskMemo(memo, created = false)
         }
         return TaskMemo(memo("from-$id", task.title), created = true)
+    }
+
+    /** A week on, as the server does for a weekly rule; [undo] goes a week back. */
+    override suspend fun skipTask(
+        id: String,
+        undo: Boolean,
+    ): Task {
+        enter("skipTask")
+        val task = tasks[id] ?: throw ApiException(ApiFailure.GONE, "ありません", 404)
+        if (task.recurrence == null) throw ApiException(ApiFailure.REFUSED, "繰り返しのタスクではないので、飛ばせない", 409)
+        val day =
+            java.time.LocalDate
+                .parse(task.softTarget)
+                .plusDays(if (undo) -7 else 7)
+                .toString()
+        return task.copy(softTarget = day, showFrom = day).also { tasks[id] = it }
     }
 
     override suspend fun search(query: String): SearchAnswer {
