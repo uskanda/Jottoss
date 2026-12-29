@@ -32,6 +32,9 @@ class FakeJottossApi : JottossApi {
     val refused = mutableSetOf<String>()
     val calls = mutableListOf<String>()
 
+    /** What each patchTask was sent. */
+    val patches = mutableListOf<JsonObject>()
+
     private fun enter(name: String) {
         calls += name
         failure?.let { throw ApiException(it, "失敗 ($it)") }
@@ -168,7 +171,8 @@ class FakeJottossApi : JottossApi {
 
     override suspend fun today(): TaskList {
         enter("today")
-        return TaskList(tasks.values.filter { it.status == TaskStatus.ACTIVE }, tasks.values.count { it.status == TaskStatus.DORMANT })
+        val (later, shown) = tasks.values.filter { it.status == TaskStatus.ACTIVE }.partition { it.showFrom != null }
+        return TaskList(shown, tasks.values.count { it.status == TaskStatus.DORMANT }, later)
     }
 
     override suspend fun addTask(
@@ -185,6 +189,7 @@ class FakeJottossApi : JottossApi {
         fields: JsonObject,
     ): Task {
         enter("patchTask")
+        patches += fields
         var task = tasks[id] ?: throw ApiException(ApiFailure.GONE, "ありません", 404)
         fields["status"]?.jsonPrimitive?.contentOrNull?.let { status ->
             task =

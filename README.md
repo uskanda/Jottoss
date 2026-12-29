@@ -38,7 +38,7 @@ Jottossは、続けることを最優先にした個人用のToDoアプリであ
 | Googleカレンダー同期（ハード期限を専用カレンダーへ片方向に流す） | 本番で動いている |
 | Claude 用の MCP サーバー（`/mcp`） | 本番で動いている |
 | 週次レビューのプッシュ通知（日曜20時、見直すものがある週だけ） | 本番に出し、鍵（`VAPID_KEY`）を置いた。通知を受け取る端末は、まだ登録していない |
-| 繰り返しタスク（毎日・曜日・平日・毎月・毎年・一定の間隔。API・CLI・MCP・PWA。Android は表示だけ。[決定](plans/recurring-tasks/decisions.md)） | 実装した。本番と実機にはまだ出していない |
+| 繰り返しタスク（毎日・曜日・平日・毎月・毎年・一定の間隔。API・CLI・MCP・PWA・Android。[決定](plans/recurring-tasks/decisions.md)） | 実装した。本番と実機にはまだ出していない |
 | プロジェクトと期限の提案 | まだ |
 
 決定の一覧は [plans/phase2-projects-tags/decisions.md](plans/phase2-projects-tags/decisions.md) にある。

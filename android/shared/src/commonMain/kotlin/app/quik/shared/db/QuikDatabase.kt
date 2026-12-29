@@ -116,7 +116,9 @@ val MIGRATION_2_3 =
 val MIGRATION_3_4 =
     object : Migration(3, 4) {
         override fun migrate(connection: SQLiteConnection) {
-            connection.execSQL("ALTER TABLE task ADD COLUMN recurrenceLabel TEXT")
+            listOf("recurrence", "recurrenceLabel", "showFrom").forEach {
+                connection.execSQL("ALTER TABLE task ADD COLUMN $it TEXT")
+            }
         }
     }
 

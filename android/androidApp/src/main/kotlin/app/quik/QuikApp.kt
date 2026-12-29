@@ -109,7 +109,7 @@ class AppContainer(
     val memos by lazy {
         MemoStore(db, replicator, { System.currentTimeMillis() }, { UUID.randomUUID().toString() }, files, ::send, newTaskId)
     }
-    val today by lazy { TodayStore(db, replicator, api, { System.currentTimeMillis() }, newTaskId, ::send) }
+    val today by lazy { TodayStore(db, replicator, api, { System.currentTimeMillis() }, newTaskId, ::send, ::refresh) }
     val search by lazy { SearchStore(api, db) }
     val library by lazy { LibraryStore { httpApi.takeIf { serverSettings.load() != null } } }
 

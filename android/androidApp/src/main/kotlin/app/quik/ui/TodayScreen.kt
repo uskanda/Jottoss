@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -49,6 +50,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -56,10 +58,14 @@ import androidx.compose.ui.unit.dp
 import app.quik.R
 import app.quik.container
 import app.quik.shared.sync.ApiException
+import app.quik.shared.task.RepeatKind
 import app.quik.shared.task.Task
+import app.quik.shared.task.TaskDateField
 import app.quik.shared.task.TaskEdit
 import app.quik.shared.task.TaskStatus
 import app.quik.shared.task.TodayState
+import app.quik.shared.task.repeatForm
+import app.quik.shared.task.tokyoDate
 import app.quik.shared.text.shortDate
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
@@ -113,11 +119,13 @@ fun TodayScreen(nav: Navigator) {
         val tasks = state.tasks
         // A keyed list holds its first row in place, which would hide a newer task above the top.
         SideEffect { if (!rows.canScrollBackward) rows.requestScrollToItem(0) }
+        var showUpcoming by rememberSaveable { mutableStateOf(false) }
         if (tasks.isEmpty()) {
             StatusText(if (state.readAt == null) "読み込み中…" else "今やるものはありません。思いついたら1行で入れてください。")
-        } else {
+        }
+        if (tasks.isNotEmpty() || state.upcoming.isNotEmpty()) {
             LazyColumn(state = rows, modifier = Modifier.fillMaxWidth().weight(1f)) {
-                items(tasks, key = { it.id }) { task ->
+                val row: @Composable LazyItemScope.(Task) -> Unit = { task ->
                     TaskRow(
                         task = task,
                         unsent = task.id in state.unsent,
@@ -126,6 +134,22 @@ fun TodayScreen(nav: Navigator) {
                         onComplete = { container.scope.launch { completeWithUndo(container, notices, task) } },
                         modifier = Modifier.animateItem(),
                     )
+                }
+                items(tasks, key = { it.id }) { row(it) }
+                // Occurrences whose day has not come stay folded away; one done early is checked off here.
+                if (state.upcoming.isNotEmpty()) {
+                    item(key = "upcoming") {
+                        TextButton(
+                            onClick = { showUpcoming = !showUpcoming },
+                            modifier = Modifier.semantics { stateDescription = if (showUpcoming) "開いている" else "閉じている" },
+                        ) {
+                            Text(
+                                "これから出る繰り返し ${state.upcoming.size}件 ${if (showUpcoming) "▴" else "▾"}",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    if (showUpcoming) items(state.upcoming, key = { it.id }) { row(it) }
                 }
             }
         }
@@ -270,6 +294,7 @@ fun Task.meta(): String =
         hardDue?.let { "期限 ${shortDate(it)}" },
         softTarget?.let { "目安 ${shortDate(it)}" },
         recurrenceLabel?.let { "繰り返し $it" },
+        showFrom?.takeIf { status == TaskStatus.ACTIVE && it > tokyoDate(System.currentTimeMillis()) }?.let { "${shortDate(it)} から出ます" },
     ).joinToString("・")
 
 @Composable
@@ -334,9 +359,23 @@ fun TaskDetailScreen(
     var working by remember(task.id) { mutableStateOf(false) }
     var error by remember(task.id) { mutableStateOf<String?>(null) }
     var confirmingMemo by remember(task.id) { mutableStateOf(false) }
-    val edit = TaskEdit(title.trim(), memo.trim().ifEmpty { null }, hardDue, softTarget)
-    val changed = edit != TaskEdit(task.title, task.memo, task.hardDue, task.softTarget)
+    val original = remember(task.id) { task.repeatForm(tokyoDate(System.currentTimeMillis())) }
+    var repeat by remember(task.id) { mutableStateOf(original) }
+    val changed =
+        title.trim() != task.title ||
+            memo.trim().ifEmpty { null } != task.memo ||
+            hardDue != task.hardDue ||
+            softTarget != task.softTarget ||
+            repeat.rule() != original.rule()
     val canAct = !working
+
+    /** Until the user chooses how the task repeats, the choices start from the date it has now. */
+    fun startRepeatFromDates() {
+        if (repeat.kind == RepeatKind.NONE) {
+            repeat =
+                task.copy(hardDue = hardDue, softTarget = softTarget, recurrence = null).repeatForm(tokyoDate(System.currentTimeMillis()))
+        }
+    }
 
     /** Saves a change on the device and sends it; the screen closes at once. */
     fun act(
@@ -353,25 +392,44 @@ fun TaskDetailScreen(
             StatusChip(task.status.label())
             OutlinedTextField(title, { title = it }, label = { Text("タイトル") }, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(memo, { memo = it }, label = { Text("メモ") }, minLines = 3, modifier = Modifier.fillMaxWidth())
-            DateField("期限", hardDue) { hardDue = it }
-            DateField("目安", softTarget) { softTarget = it }
+            DateField("期限", hardDue) {
+                hardDue = it
+                startRepeatFromDates()
+            }
+            DateField("目安", softTarget) {
+                softTarget = it
+                startRepeatFromDates()
+            }
             Text(
                 "期限は本当の締切です。付けたタスクは寝かせに移りません。",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            task.recurrenceLabel?.let {
-                Text(
-                    "繰り返し $it。完了にすると、次の回ができます。繰り返しは PWA で直します。",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+            RepeatFields(repeat, onChange = { next ->
+                // The date follows the field it is kept in, unless that field already has one.
+                if (next.field != repeat.field) {
+                    if (next.field == TaskDateField.HARD_DUE && hardDue == null) {
+                        hardDue = softTarget
+                        softTarget = null
+                    } else if (next.field == TaskDateField.SOFT_TARGET && softTarget == null) {
+                        softTarget = hardDue
+                        hardDue = null
+                    }
+                }
+                repeat = next
+            })
             error?.let { ErrorBanner(it) }
             Row(horizontalArrangement = Arrangement.spacedBy(Tokens.spacingSm)) {
                 Button(
-                    enabled = canAct && changed && edit.title.isNotEmpty(),
-                    onClick = { act({ container.today.edit(task.id, edit) }) { notices.show("保存しました") } },
+                    enabled = canAct && changed && title.isNotBlank(),
+                    onClick = {
+                        val chosen = if (repeat.field == TaskDateField.HARD_DUE) hardDue else softTarget
+                        error = repeat.problem(first = chosen ?: tokyoDate(System.currentTimeMillis()))
+                        if (error == null) {
+                            val edit = TaskEdit(title.trim(), memo.trim().ifEmpty { null }, hardDue, softTarget, repeat.rule())
+                            act({ container.today.edit(task, edit) }) { notices.show("保存しました") }
+                        }
+                    },
                 ) { Text("保存する") }
                 if (task.status != TaskStatus.ACTIVE) {
                     OutlinedButton(
@@ -434,7 +492,7 @@ fun TaskDetailScreen(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun DateField(
+internal fun DateField(
     label: String,
     value: String?,
     onChange: (String?) -> Unit,

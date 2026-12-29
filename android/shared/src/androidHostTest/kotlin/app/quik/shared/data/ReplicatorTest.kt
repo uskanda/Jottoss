@@ -11,11 +11,19 @@ import app.quik.shared.db.QuikDatabase
 import app.quik.shared.inbox.StoredFile
 import app.quik.shared.model.EntryPoint
 import app.quik.shared.sync.ApiFailure
+import app.quik.shared.task.Recurrence
+import app.quik.shared.task.RepeatUnit
 import app.quik.shared.task.SearchStore
+import app.quik.shared.task.TaskDateField
+import app.quik.shared.task.TaskEdit
 import app.quik.shared.task.TaskStatus
 import app.quik.shared.task.TodayStore
+import app.quik.shared.task.repeatForm
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -28,11 +36,16 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import kotlin.time.Instant
 
 /** The device writes to the server directly, keeps what it cannot send, and holds a copy to read offline. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class ReplicatorTest {
+    private companion object {
+        val MONTHLY = Recurrence(RepeatUnit.MONTH, day = 19, dateField = TaskDateField.SOFT_TARGET)
+    }
+
     private lateinit var db: QuikDatabase
     private val server = FakeJottossApi()
     private var configured = true
@@ -54,6 +67,9 @@ class ReplicatorTest {
         }
     private var now = 1_000L
     private var nextId = 0
+
+    /** How often [today] asked to read the list again. */
+    private var reads = 0
     private lateinit var replicator: Replicator
     private lateinit var memos: MemoStore
     private lateinit var today: TodayStore
@@ -65,7 +81,7 @@ class ReplicatorTest {
         replicator = Replicator(db, files, { now }, api)
         // Sending is awaited in the tests, so [send] does nothing and the tests call flush.
         memos = MemoStore(db, replicator, { now }, { "id${nextId++}" }, files, send = {}, newTaskId = { "task${nextId++}" })
-        today = TodayStore(db, replicator, api, { now }, { "task${nextId++}" }, send = {})
+        today = TodayStore(db, replicator, api, { now }, { "task${nextId++}" }, send = {}, refreshLater = { reads++ })
     }
 
     @After
@@ -143,6 +159,92 @@ class ReplicatorTest {
 
             val shown = today.state.first().tasks
             assertEquals("毎月19日", shown.single().recurrenceLabel)
+        }
+
+    @Test
+    fun anOccurrenceWaitsApartUntilItsDay() =
+        runBlocking {
+            server.task("t1", "牛乳")
+            server.tasks["t2"] = server.task("t2", "仏花を買う").copy(recurrence = MONTHLY, showFrom = "1970-01-19")
+            replicator.pull()
+
+            val before = today.state.first()
+            assertEquals(listOf("t1"), before.tasks.map { it.id })
+            assertEquals(listOf("t2"), before.upcoming.map { it.id })
+            assertEquals(MONTHLY, before.upcoming.single().recurrence)
+
+            // The day comes while the device is offline: 0:00 in Japan.
+            now = Instant.parse("1970-01-18T15:00:00Z").toEpochMilliseconds()
+            val after = today.state.first()
+            assertEquals(setOf("t1", "t2"), after.tasks.map { it.id }.toSet())
+            assertTrue(after.upcoming.isEmpty())
+        }
+
+    @Test
+    fun aRuleGoesOutWithoutTheDatesTheUserDidNotChoose() =
+        runBlocking {
+            val task = server.task("t1", "家賃を払う").copy(softTarget = "2026-12-30")
+            server.tasks["t1"] = task
+            replicator.pull()
+
+            // The screen moved the date to the other field when the user chose ハード期限.
+            today.edit(task, TaskEdit(task.title, null, "2026-12-30", null, MONTHLY.copy(dateField = TaskDateField.HARD_DUE)))
+            val shown =
+                today.state
+                    .first()
+                    .tasks
+                    .single()
+            assertEquals("2026-12-30", shown.hardDue)
+            assertEquals("毎月19日", shown.recurrenceLabel)
+            replicator.flush()
+
+            val sent = server.patches.single()
+            assertFalse("hard_due" in sent)
+            assertFalse("soft_target" in sent)
+            assertEquals(
+                "hard_due",
+                sent
+                    .getValue("recurrence")
+                    .jsonObject
+                    .getValue("date_field")
+                    .jsonPrimitive.content,
+            )
+        }
+
+    @Test
+    fun undoingADoneTaskReadsTheListAgain() =
+        runBlocking {
+            server.task("t1", "牛乳")
+            server.tasks["t2"] = server.task("t2", "仏花を買う").copy(recurrence = MONTHLY)
+            replicator.pull()
+
+            today.complete("t1")
+            assertEquals(0, reads)
+            today.complete("t2")
+            assertEquals(1, reads)
+            replicator.flush()
+            today.restore("t2")
+            assertEquals(2, reads)
+        }
+
+    @Test
+    fun clearingTheDateOfARepeatingTaskKeepsTheRule() =
+        runBlocking {
+            val task = server.task("t1", "仏花を買う").copy(softTarget = "2027-01-19", recurrence = MONTHLY.copy(anchor = "2027-01-19"))
+            server.tasks["t1"] = task
+            replicator.pull()
+            val rule = task.repeatForm("2026-12-29").rule()
+
+            today.edit(task, TaskEdit("花を買う", null, null, "2027-01-19", rule))
+            today.edit(task, TaskEdit(task.title, null, null, null, rule))
+            today.edit(task, TaskEdit(task.title, null, null, "2027-01-19", null))
+            replicator.flush()
+
+            assertEquals(setOf("title", "memo"), server.patches[0].keys)
+            assertEquals(setOf("title", "memo", "soft_target", "recurrence"), server.patches[1].keys)
+            assertEquals(JsonNull, server.patches[2]["recurrence"])
+            // The date the server filled in meanwhile gives way to the ones on the screen.
+            assertEquals(setOf("title", "memo", "hard_due", "soft_target", "recurrence"), server.patches[2].keys)
         }
 
     @Test

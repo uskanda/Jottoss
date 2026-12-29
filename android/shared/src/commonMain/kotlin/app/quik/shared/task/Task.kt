@@ -40,15 +40,20 @@ data class Task(
     @SerialName("created_at") val createdAt: String,
     /** The memo it was made from with 「ToDoにする」, if any. */
     @SerialName("source_memo_id") val sourceMemoId: String? = null,
-    /** The server's words for how it repeats, such as 「毎月19日」; null when it does not. The app only shows it. */
+    /** How it repeats; null when it does not. */
+    val recurrence: Recurrence? = null,
+    /** The day an occurrence comes into 今やる; null for a task that is always there. */
+    @SerialName("show_from") val showFrom: String? = null,
+    /** The server's words for how it repeats, such as 「毎月19日」. */
     @SerialName("recurrence_label") val recurrenceLabel: String? = null,
 )
 
-/** What 今やる shows: the active tasks, and how many are dormant. */
+/** What 今やる shows: the active tasks, how many are dormant, and the occurrences whose day has not come. */
 @Serializable
 data class TaskList(
     val tasks: List<Task>,
     @SerialName("dormant_count") val dormantCount: Int,
+    val upcoming: List<Task> = emptyList(),
 )
 
 /** What one word finds, in the server's order. */
@@ -58,12 +63,13 @@ data class SearchAnswer(
     val memos: List<MemoDto>,
 )
 
-/** The fields the edit screen changes; a null clears the field. */
+/** The fields of the edit screen; a null clears the field. */
 data class TaskEdit(
     val title: String,
     val memo: String?,
     val hardDue: String?,
     val softTarget: String?,
+    val recurrence: Recurrence? = null,
 )
 
 internal val TaskJson =

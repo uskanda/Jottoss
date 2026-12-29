@@ -65,8 +65,12 @@ data class TaskEntity(
     /** ISO 8601, as the server writes it. */
     val createdAt: String,
     val sourceMemoId: String?,
-    /** How it repeats, in the server's words; null when it does not. */
+    /** How it repeats, as the server's JSON; null when it does not. */
+    val recurrence: String? = null,
+    /** [recurrence] in words. */
     val recurrenceLabel: String? = null,
+    /** The day it comes into 今やる, `YYYY-MM-DD`; null when it is always there. */
+    val showFrom: String? = null,
 )
 
 /**

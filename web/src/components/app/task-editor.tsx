@@ -50,6 +50,13 @@ function EditorForm({ task, onSaved, onClose }: { task: Task; onSaved: () => voi
   // アーカイブしたプロジェクトは、今そのタスクが入っているときと、選んだ後にアーカイブされたときだけ選択肢に残す。
   const options = projects.filter((p) => p.status === "active" || p.id === task.project_id || p.id === projectId);
 
+  /** 繰り返しを選ぶまでは、今の日付に合わせて繰り返しの欄の初めの値を決め直す。 */
+  const changeDates = (hard: string, soft: string) => {
+    setHardDue(hard);
+    setSoftTarget(soft);
+    setRepeat((r) => (r.kind === "none" ? toRepeatForm({ recurrence: null, hard_due: hard || null, soft_target: soft || null }) : r));
+  };
+
   /** 日付の種類を変えたら、入れてある日付もその欄に移す。移す先にもう日付があれば、そのままにする。 */
   const changeField = (field: DateField) => {
     setRepeat((r) => ({ ...r, field }));
@@ -179,10 +186,10 @@ function EditorForm({ task, onSaved, onClose }: { task: Task; onSaved: () => voi
 
       <div className="grid grid-cols-2 gap-3">
         <Field label="ハード期限" htmlFor={`${id}-hard`}>
-          <Input id={`${id}-hard`} type="date" value={hardDue} onChange={(e) => setHardDue(e.target.value)} aria-describedby={`${id}-hard-help`} />
+          <Input id={`${id}-hard`} type="date" value={hardDue} onChange={(e) => changeDates(e.target.value, softTarget)} aria-describedby={`${id}-hard-help`} />
         </Field>
         <Field label="目安" htmlFor={`${id}-soft`}>
-          <Input id={`${id}-soft`} type="date" value={softTarget} onChange={(e) => setSoftTarget(e.target.value)} />
+          <Input id={`${id}-soft`} type="date" value={softTarget} onChange={(e) => changeDates(hardDue, e.target.value)} />
         </Field>
         <p id={`${id}-hard-help`} className="col-span-2 -mt-2 text-sm text-muted-foreground">
           ハード期限は本当の締切です。付けたタスクは寝かせに移りません。
