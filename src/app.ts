@@ -18,6 +18,7 @@ import { memoRoutes } from "./memo-routes";
 import { forwarderFromEnv, runForwarding, type Forwarder } from "./forwarding";
 import { createWebMemo, editWebMemo, getMemo, listMemos } from "./memos";
 import { newId } from "./domain/id";
+import { exportAll, listBackups, readBackup, runBackup } from "./export";
 import { fxTwitter, type PostSource } from "./xpost";
 import { vapidPublicKey } from "./webpush";
 import {
@@ -329,6 +330,25 @@ export function createApp(deps: Deps) {
     const calendar = deps.calendar(c.env);
     if (!calendar) return c.json({ error: "Googleカレンダーの連携を設定していない" }, 503);
     return c.json(await syncAll(c.env.DB, calendar, deps.now()));
+  });
+
+  // 全部の書き出し。タスク・出来事・プロジェクト・タグ・メモ・メディアとブックマークの行を JSON で返す。
+  app.get("/api/export", async (c) => {
+    const now = deps.now();
+    c.header("content-disposition", `attachment; filename="jottoss-${tokyoDate(now)}.json"`);
+    return c.json(await exportAll(c.env.DB, now));
+  });
+
+  // 毎日の処理が R2 に置いたバックアップ。一覧と、その日の中身。POST は今すぐ1つ置く。
+  app.get("/api/backups", async (c) => c.json({ backups: await listBackups(c.env.FILES) }));
+
+  app.post("/api/backups", async (c) => c.json({ backup: await runBackup(c.env.DB, c.env.FILES, deps.now()) }, 201));
+
+  app.get("/api/backups/:date", async (c) => {
+    const date = parseDate(c.req.param("date"));
+    const body = date ? await readBackup(c.env.FILES, date) : null;
+    if (!body) return c.json({ error: "その日のバックアップは無い" }, 404);
+    return new Response(body, { headers: { "content-type": "application/json" } });
   });
 
   // Claude などの MCP クライアントの入口（Streamable HTTP）。ツールは上の API を同じ要求の認証で呼ぶ。

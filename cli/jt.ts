@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // jt: Jottoss の CLI。Node 24 の型除去でそのまま動くよう、消せる型注釈だけを使う。
+import { writeFile } from "node:fs/promises";
 import { createInterface } from "node:readline/promises";
 import { type Config, ConfigError, loadConfig, nodeDeps } from "./config.ts";
 import { parseRepeat } from "./repeat.ts";
@@ -59,6 +60,10 @@ const USAGE = `使い方:
   jt memo tag <id> [+]名前... [-名前]...  タグを足す（+ は省ける）・外す。ほかのタグは残る
   jt memo find <語>              アーカイブも含めて本文で探す
   jt memo task <id> [--title 文] メモからタスクを作る（メモは残る。同じメモからは1つだけ）
+  jt export [--out ファイル]     全部を JSON で書き出す（省くと標準出力。添付とメディアの実体は入らない）
+  jt backup            毎日の処理がクラウド（R2）に置いたバックアップの一覧（新しい30日分）
+  jt backup get <日付> [--out ファイル]   その日のバックアップを取り出す
+  jt backup now        今すぐ1つ置く（その日のものを置き換える）
 
 繰り返し: --repeat に次のように書く。完了にすると次の回ができ、その日が来ると今やるに出る。
   毎日、平日、毎週土曜、月・水、毎月19日、毎月末日、毎年10月31日
@@ -485,6 +490,41 @@ async function memo(config: Config, args: string[]) {
   console.log(memos.length > 0 ? memos.map(memoLine).join("\n") : "メモはありません。");
 }
 
+/** JSON をファイルに書くか、標準出力に出す。 */
+async function emit(data: unknown, out: string | undefined, what: string) {
+  const text = `${JSON.stringify(data, null, 2)}\n`;
+  if (out === undefined) {
+    process.stdout.write(text);
+    return;
+  }
+  await writeFile(out, text);
+  console.error(`${what}を ${out} に書きました。`);
+}
+
+async function exportAll(config: Config, args: string[]) {
+  const out = takeOption(args, "--out");
+  await emit(await api<unknown>(config, "GET", "/api/export"), out, "書き出し");
+}
+
+async function backup(config: Config, args: string[]) {
+  const [sub, ...rest] = args;
+  if (sub === "get") {
+    const out = takeOption(rest, "--out");
+    const [date] = rest;
+    if (!date) throw new CliError("日付を書く。例: jt backup get 2026-12-30");
+    await emit(await api<unknown>(config, "GET", `/api/backups/${encodeURIComponent(date)}`), out, `${date} のバックアップ`);
+    return;
+  }
+  if (sub === "now") {
+    const { backup: made } = await api<{ backup: { date: string; size_bytes: number } }>(config, "POST", "/api/backups");
+    console.log(`置きました: ${made.date}  ${made.size_bytes}バイト`);
+    return;
+  }
+  if (sub !== undefined && sub !== "ls") throw new CliError(`知らないコマンド: backup ${sub}\n\n${USAGE}`);
+  const { backups } = await api<{ backups: { date: string; size_bytes: number }[] }>(config, "GET", "/api/backups");
+  console.log(backups.length > 0 ? backups.map((b) => `${b.date}  ${b.size_bytes}バイト`).join("\n") : "バックアップはまだありません。");
+}
+
 /** 一覧に出る末尾6文字か、完全な id からメモを1つ決める。新しい200件から探す。 */
 async function resolveMemo(config: Config, given: string | undefined): Promise<Memo> {
   if (!given) throw new CliError("id を指定する");
@@ -518,6 +558,8 @@ async function main(argv: string[]) {
     dismiss: (config, args) => resolveSuggestions(config, args, "dismiss"),
     calendar,
     memo,
+    export: exportAll,
+    backup,
   };
   const run = commands[command];
   if (!run) throw new CliError(`知らないコマンド: ${command}\n\n${USAGE}`);
