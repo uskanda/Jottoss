@@ -50,7 +50,18 @@ const RULES: Rule[] = [
   { pattern: /明日|あした/y, resolve: (_, today) => addDays(today, 1) },
   { pattern: /今日|きょう|本日/y, resolve: (_, today) => today },
   {
-    pattern: new RegExp(`${NOT_REPEAT}(今月|来月)?末(?!日)|${NOT_REPEAT}月末`, "y"),
+    // 「3月末」は、今日以降で最初に来るその月の末日にする。
+    pattern: new RegExp(`${NOT_REPEAT}(?<![\\d/年])(\\d{1,2})月末`, "y"),
+    resolve: (m, today) => {
+      const month = Number(m[1]);
+      if (month < 1 || month > 12) return null;
+      const [year] = parts(today);
+      return [year, year + 1].map((y) => lastOfMonth(y * 12 + month - 1)).find((d) => d >= today) ?? null;
+    },
+  },
+  {
+    // 「先月末」「再来月末」「2027年3月末」のように、前の語を読めないときは「月末」だけを拾わない。
+    pattern: new RegExp(`${NOT_REPEAT}(?<!再)(今月|来月)?末(?!日)|${NOT_REPEAT}(?<![先来今再\\d])月末`, "y"),
     resolve: (m, today) => {
       // 「末」だけでは読まない。「今月末」「来月末」「月末」だけを読む。
       if (m[0] === "末") return null;
@@ -58,11 +69,11 @@ const RULES: Rule[] = [
       return lastOfMonth(year * 12 + month - 1 + (m[1] === "来月" ? 1 : 0));
     },
   },
-  { pattern: /(?<!毎)年末/y, resolve: (_, today) => ymd(parts(today)[0], 12, 31) },
+  { pattern: /(?<![毎来去昨\d])年末/y, resolve: (_, today) => ymd(parts(today)[0], 12, 31) },
   {
     // 「今週」「来週」「再来週」は月曜始まりの週で数える。付かなければ、明日以降で最初のその曜日にする。
     // 過ぎた「今週月曜」を、次の月曜として読み直さない。
-    pattern: new RegExp(`${NOT_REPEAT}(?<!今週の?|来週の?)(今週|来週|再来週)?の?([${WEEKDAYS}])曜日?`, "y"),
+    pattern: new RegExp(`${NOT_REPEAT}(?<!今週の?|来週の?|先週の?)(今週|来週|再来週)?の?([${WEEKDAYS}])曜日?`, "y"),
     resolve: (m, today) => {
       const day = WEEKDAYS.indexOf(m[2]!);
       if (m[1]) {
@@ -74,7 +85,7 @@ const RULES: Rule[] = [
   },
   {
     // 週末は土曜にする。日曜に書いた「今週末」は、その日にする。
-    pattern: new RegExp(`${NOT_REPEAT}(今|来)?週末`, "y"),
+    pattern: new RegExp(`${NOT_REPEAT}(?<![再先])(今|来)?(?<!再来|先)週末`, "y"),
     resolve: (m, today) => {
       if (m[1] === "来") return addDays(monday(today), 12);
       return weekdayOf(today) === 6 ? today : addDays(monday(today), 5);

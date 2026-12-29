@@ -85,3 +85,15 @@ it("飛ばしたことは、記録に前後の日付が残る", async () => {
     show_from: { from: "2026-12-03", to: "2026-12-10" },
   });
 });
+
+it("飛ばすとメモ欄のチェックが外れ、元に戻すとチェックも戻る", async () => {
+  const jt = jottoss(START);
+  const memo = "- [x] 袋を出す\n- [ ] 缶を出す";
+  const task = (await jt.add("燃えるごみ", { memo, recurrence: { unit: "week", weekdays: [4] } })).body.task;
+
+  const skipped = await skip(jt, task.id);
+  expect(skipped.body.task.memo).toBe("- [ ] 袋を出す\n- [ ] 缶を出す");
+
+  const undone = await skip(jt, task.id, { undo: true });
+  expect(undone.body.task.memo).toBe(memo);
+});

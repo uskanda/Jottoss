@@ -442,28 +442,38 @@ export async function dismissDateSuggestion(db: D1Database, task: Task): Promise
 const SKIP_COLUMNS = ["hard_due", "soft_target", "occurs_on", "show_from"] as const;
 
 /** 日付を書き換え、その前後を edited の出来事に残す。本人の操作でだけ last_touched_at を進める。 */
-function rescheduleStatements(db: D1Database, task: Task, to: Pick<Schedule, (typeof SKIP_COLUMNS)[number]>, mark: string, now: Date, operator: Operator) {
+function rescheduleStatements(
+  db: D1Database,
+  task: Task,
+  to: Pick<Schedule, (typeof SKIP_COLUMNS)[number]>,
+  memo: string | null,
+  mark: string,
+  now: Date,
+  operator: Operator,
+) {
   const at = now.toISOString();
   const changes: Changes = { [mark]: { from: task.occurs_on, to: to.occurs_on } };
   for (const key of SKIP_COLUMNS) if (task[key] !== to[key]) changes[key] = { from: task[key], to: to[key] };
+  if (task.memo !== memo) changes.memo = { from: task.memo, to: memo };
   return [
     db
       .prepare(
-        `UPDATE task SET ${SKIP_COLUMNS.map((c) => `${c} = ?, `).join("")}last_touched_at = COALESCE(?, last_touched_at), updated_at = ? WHERE id = ?`,
+        `UPDATE task SET ${SKIP_COLUMNS.map((c) => `${c} = ?, `).join("")}memo = ?, last_touched_at = COALESCE(?, last_touched_at), updated_at = ? WHERE id = ?`,
       )
-      .bind(...SKIP_COLUMNS.map((c) => to[c]), operator === "user" ? at : null, at, task.id),
+      .bind(...SKIP_COLUMNS.map((c) => to[c]), memo, operator === "user" ? at : null, at, task.id),
     eventStatement(db, { kind: "edited", task_id: task.id, at, actor: operator, changes }),
   ];
 }
 
 /**
  * 繰り返しのこの回を飛ばす。完了の記録は作らず、同じタスクの日付を次の回へ進める。
+ * 完了で次の回を作るときと同じく、メモ欄のチェックを外す。
  * 次の回が無い（終了日を過ぎる）ときは null を返す。
  */
 export async function skipOccurrence(db: D1Database, task: Task, now: Date, operator: Operator = "user"): Promise<Task | null> {
   const next = nextSchedule(task, tokyoDate(now));
   if (!next) return null;
-  await db.batch(rescheduleStatements(db, task, next, "skipped", now, operator));
+  await db.batch(rescheduleStatements(db, task, next, task.memo && uncheckAll(task.memo), "skipped", now, operator));
   return getTask(db, task.id);
 }
 
@@ -485,7 +495,9 @@ export async function unskipOccurrence(db: D1Database, task: Task, now: Date, op
     if (task[key] !== change.to) return null;
     before[key] = change.from as string | null;
   }
-  await db.batch(rescheduleStatements(db, task, before, "unskipped", now, operator));
+  // 飛ばしたときに外したチェックを戻す。その後でメモ欄を書き換えていたら、今のメモ欄を残す。
+  const memo = changes.memo && task.memo === changes.memo.to ? (changes.memo.from as string | null) : task.memo;
+  await db.batch(rescheduleStatements(db, task, before, memo, "unskipped", now, operator));
   return getTask(db, task.id);
 }
 

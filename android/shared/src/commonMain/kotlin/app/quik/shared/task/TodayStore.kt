@@ -150,7 +150,12 @@ class TodayStore(
                 recurrence = rule?.let { r -> TaskJson.encodeToString(Recurrence.serializer(), r) },
                 recurrenceLabel = rule?.label(),
                 // A task that never repeated keeps the day the owner chose; a repeat that ended shows right away.
-                showFrom = it.showFrom.takeIf { _ -> rule != null || task.recurrence == null },
+                // The server drops a chosen day that a new hard due has overtaken, so the copy here does too.
+                showFrom =
+                    it.showFrom?.takeIf { day ->
+                        (rule != null || task.recurrence == null) &&
+                            (rule != null || edit.hardDue == null || day <= edit.hardDue)
+                    },
             )
         }
     }
