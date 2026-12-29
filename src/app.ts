@@ -2,6 +2,8 @@ import { createMcpHandler } from "@modelcontextprotocol/server";
 import { Hono, type Context, type Next } from "hono";
 import { accessAuth, type AccessKeys } from "./auth";
 import { isTaskStatus, type Operator, type TaskFields } from "./domain/task";
+import { parseRecurrence, planSchedule, type RecurrenceInput, type Schedule } from "./domain/recurrence";
+import { tokyoDate } from "./domain/time";
 import { isReviewAction } from "./domain/review";
 import { createProject, getProject, isProjectStatus, listProjects, updateProject, type ProjectChange } from "./projects";
 import { listTags, parseTags, TAGS_ERROR } from "./tags";
@@ -20,8 +22,11 @@ import { fxTwitter, type PostSource } from "./xpost";
 import { vapidPublicKey } from "./webpush";
 import {
   countTasks,
+  countUpcoming,
   createTask,
   deleteTask,
+  earliestDate,
+  findNextTask,
   findTaskFromMemo,
   getTask,
   listTasks,
@@ -78,15 +83,33 @@ export function createApp(deps: Deps) {
     if (calendar) c.executionCtx.waitUntil(syncTask(c.env.DB, calendar, taskId, deps.now()));
   };
 
+  /** タスクを消す前に、置いた予定を Google から消す。消せないままタスクを消すと、予定が残り続ける。失敗したら false。 */
+  const removeEvent = async (env: Env, taskId: string): Promise<boolean> => {
+    const calendar = deps.calendar(env);
+    const linked = await env.DB.prepare("SELECT 1 FROM calendar_link WHERE task_id = ?").bind(taskId).first();
+    if (!calendar || !linked) return true;
+    try {
+      await calendar.remove(eventIdFor(taskId));
+      // 書いた記録も消す。この後タスクを消せずに残ったら、次の同期で予定を書き直せる。
+      await env.DB.prepare("DELETE FROM calendar_link WHERE task_id = ?").bind(taskId).run();
+      return true;
+    } catch (error) {
+      console.error(`カレンダーの予定を消せなかった: ${taskId}`, error);
+      return false;
+    }
+  };
+
   app.post("/api/tasks", async (c) => {
     const parsed = parseNewTask(await readJson(c.req.raw));
     if (typeof parsed === "string") return c.json({ error: parsed }, 400);
     // 端末が id を決めて送ったものは、送り直しても同じ1件を返す。
     const sent = parsed.id ? await getTask(c.env.DB, parsed.id) : null;
     if (sent) return c.json({ task: sent });
-    if (await missingProject(c.env.DB, parsed.fields.project_id)) return c.json({ error: NO_PROJECT }, 400);
     const now = deps.now();
-    const task = await createTask(c.env.DB, parsed.fields, parsed.tags, now, parsed.id, null, operator(c));
+    if (await missingProject(c.env.DB, parsed.fields.project_id, now)) return c.json({ error: NO_PROJECT }, 400);
+    const schedule = planSchedule(NO_SCHEDULE, { ...parsed.fields, recurrence: parsed.recurrence }, tokyoDate(now));
+    if (typeof schedule === "string") return c.json({ error: schedule }, 400);
+    const task = await createTask(c.env.DB, parsed.fields, schedule, parsed.tags, now, parsed.id, null, operator(c));
     // 本人がタグを付けて入れたものは、整理が済んでいるので提案しない。
     const suggester = parsed.tags.length === 0 ? deps.suggester(c.env) : null;
     if (suggester) c.executionCtx.waitUntil(suggestForNewTask(c.env.DB, suggester, task, now));
@@ -97,12 +120,13 @@ export function createApp(deps: Deps) {
   app.get("/api/tasks", async (c) => {
     const filter = parseListFilter(c.req.query());
     if (typeof filter === "string") return c.json({ error: filter }, 400);
-    if (filter.project !== "none" && (await missingProject(c.env.DB, filter.project))) return c.json({ error: NO_PROJECT }, 400);
-    const [tasks, dormant_count] = await Promise.all([
-      listTasks(c.env.DB, filter),
+    if (filter.project !== "none" && (await missingProject(c.env.DB, filter.project, deps.now()))) return c.json({ error: NO_PROJECT }, 400);
+    const [tasks, dormant_count, upcoming_count] = await Promise.all([
+      listTasks(c.env.DB, filter, deps.now()),
       countTasks(c.env.DB, "dormant"),
+      countUpcoming(c.env.DB, deps.now()),
     ]);
-    return c.json({ tasks, dormant_count });
+    return c.json({ tasks, dormant_count, upcoming_count });
   });
 
   app.get("/api/tasks/:id", async (c) => {
@@ -115,11 +139,25 @@ export function createApp(deps: Deps) {
     if (typeof change === "string") return c.json({ error: change }, 400);
     const task = await getTask(c.env.DB, c.req.param("id"));
     if (!task) return c.json({ error: NO_TASK }, 404);
-    if (await missingProject(c.env.DB, change.fields.project_id)) return c.json({ error: NO_PROJECT }, 400);
-    const updated = await updateTask(c.env.DB, task, change, "user", deps.now(), operator(c));
+    const now = deps.now();
+    if (await missingProject(c.env.DB, change.fields.project_id, now)) return c.json({ error: NO_PROJECT }, 400);
+    const { recurrence, ...rest } = change;
+    const { hard_due, soft_target } = change.fields;
+    if (recurrence !== undefined || hard_due !== undefined || soft_target !== undefined) {
+      const schedule = planSchedule(task, { hard_due, soft_target, recurrence }, await earliestDate(c.env.DB, task, now));
+      if (typeof schedule === "string") return c.json({ error: schedule }, 400);
+      rest.schedule = schedule;
+    }
+    // 完了を取り消すと、触っていない次の回は消える。その予定を先に消す。
+    if (task.status === "done" && change.status === "active" && task.recurrence) {
+      const next = await findNextTask(c.env.DB, task);
+      if (next?.untouched && !(await removeEvent(c.env, next.id))) return c.json({ error: CALENDAR_FAILED }, 502);
+    }
+    const updated = await updateTask(c.env.DB, task, rest, "user", now, operator(c));
     if (!updated) return c.json({ error: `${task.status} から ${change.status} へは変えられない` }, 409);
     syncLater(c, task.id);
-    return c.json({ task: updated });
+    if (updated.next?.hard_due) syncLater(c, updated.next.id);
+    return c.json(updated);
   });
 
   // 提案は外のエージェントや LLM が送る。承認待ちの提案を、渡した集合に置き換える。
@@ -155,14 +193,14 @@ export function createApp(deps: Deps) {
   app.get("/api/projects", async (c) => {
     const status = c.req.query("status") ?? "active";
     if (status !== "all" && !isProjectStatus(status)) return c.json({ error: `status が不正である: ${status}` }, 400);
-    return c.json({ projects: await listProjects(c.env.DB, status === "all" ? null : status) });
+    return c.json({ projects: await listProjects(c.env.DB, status === "all" ? null : status, deps.now()) });
   });
 
   app.patch("/api/projects/:id", async (c) => {
     const change = parseProjectChange(await readJson(c.req.raw));
     if (typeof change === "string") return c.json({ error: change }, 400);
     if (Object.keys(change.fields).length === 0 && !change.tags) return c.json({ error: "変更する項目が無い" }, 400);
-    if (!(await getProject(c.env.DB, c.req.param("id")))) return c.json({ error: "プロジェクトが見つからない" }, 404);
+    if (!(await getProject(c.env.DB, c.req.param("id"), deps.now()))) return c.json({ error: "プロジェクトが見つからない" }, 404);
     return c.json({ project: await updateProject(c.env.DB, c.req.param("id"), change, deps.now()) });
   });
 
@@ -218,9 +256,9 @@ export function createApp(deps: Deps) {
     const text = memo.body.trim();
     const title = (typeof body.title === "string" ? body.title.trim() : "") || firstLine(text);
     if (!title) return c.json({ error: "本文の無いメモは、title を指定する" }, 400);
-    const fields: TaskFields = { title, memo: text === title || text === "" ? null : text, hard_due: null, soft_target: null, project_id: null };
+    const fields = { title, memo: text === title || text === "" ? null : text, project_id: null };
     const now = deps.now();
-    const task = await createTask(c.env.DB, fields, [], now, typeof body.id === "string" ? body.id : undefined, memo.id, operator(c));
+    const task = await createTask(c.env.DB, fields, NO_SCHEDULE, [], now, typeof body.id === "string" ? body.id : undefined, memo.id, operator(c));
     await archive();
     const suggester = deps.suggester(c.env);
     if (suggester) c.executionCtx.waitUntil(suggestForNewTask(c.env.DB, suggester, task, now));
@@ -234,17 +272,7 @@ export function createApp(deps: Deps) {
     if (!task) return c.json({ error: "タスクがない" }, 404);
     const source = task.source_memo_id ? await getMemo(c.env.DB, task.source_memo_id) : null;
     const original = source && source.deletedAt == null ? source : null;
-    // 予定を先に Google から消す。消せないままタスクを消すと、予定が残り続ける。
-    const calendar = deps.calendar(c.env);
-    const linked = await c.env.DB.prepare("SELECT 1 FROM calendar_link WHERE task_id = ?").bind(task.id).first();
-    if (calendar && linked) {
-      try {
-        await calendar.remove(eventIdFor(task.id));
-      } catch (error) {
-        console.error(`カレンダーの予定を消せなかった: ${task.id}`, error);
-        return c.json({ error: "Googleカレンダーの予定を消せなかった。少し待ってから、もう一度試す" }, 502);
-      }
-    }
+    if (!(await removeEvent(c.env, task.id))) return c.json({ error: CALENDAR_FAILED }, 502);
     const now = deps.now();
     let memo = original;
     // 端末は「ToDoにする」でメモをアーカイブするので、戻すときはアーカイブを外して一覧に戻す。
@@ -268,7 +296,7 @@ export function createApp(deps: Deps) {
     if (!q) return c.json({ error: "q が要る" }, 400);
     const page = { limit: SEARCH_LIMIT, sort: "newest" as const, cursor: null, tag: null, memoId: null };
     const [tasks, memos, media, bookmarks] = await Promise.all([
-      listTasks(c.env.DB, { status: null, q, project: null, tag: null, suggested: false }),
+      listTasks(c.env.DB, { status: null, q, project: null, tag: null, suggested: false, timing: null, latestOnly: true }, deps.now()),
       listMemos(c.env.DB, { view: "all", q, tag: null, excludeTag: null, limit: SEARCH_LIMIT }),
       listMedia(c.env.DB, { ...page, q, kind: null, sourceUrl: null }),
       listBookmarks(c.env.DB, { ...page, q, url: null }),
@@ -343,6 +371,9 @@ async function readJson(req: Request): Promise<Body> {
 }
 
 const NO_TASK = "タスクが見つからない";
+const CALENDAR_FAILED = "Googleカレンダーの予定を消せなかった。少し待ってから、もう一度試す";
+
+const NO_SCHEDULE: Schedule = { hard_due: null, soft_target: null, recurrence: null, occurs_on: null, show_from: null };
 
 /** 「探す」が、メモ・メディア・ブックマークのそれぞれで返す件数。 */
 const SEARCH_LIMIT = 50;
@@ -355,11 +386,14 @@ function firstLine(text: string): string {
 const NO_PROJECT = "project_id のプロジェクトが見つからない";
 
 /** id が指すプロジェクトが無いとき true。null と未指定は「未分類」なので false。 */
-async function missingProject(db: D1Database, id: string | null | undefined): Promise<boolean> {
-  return typeof id === "string" && !(await getProject(db, id));
+async function missingProject(db: D1Database, id: string | null | undefined, now: Date): Promise<boolean> {
+  return typeof id === "string" && !(await getProject(db, id, now));
 }
 
-/** 既定は active。q・project・tag・suggested のどれかがあれば状態に関係なく探す。status=all は全状態。 */
+/**
+ * 既定は、今やるに出ている active。q・project・tag・suggested のどれかがあれば状態に関係なく探す。status=all は全状態。
+ * status=active も、出す日が来ていない繰り返しの回を含まない。upcoming=1 は、その回だけを出す日の順に返す。
+ */
 function parseListFilter(query: Record<string, string | undefined>): ListFilter | string {
   const rest = {
     q: query.q?.trim() || null,
@@ -369,9 +403,14 @@ function parseListFilter(query: Record<string, string | undefined>): ListFilter 
   };
   const narrowed = rest.q !== null || rest.project !== null || rest.tag !== null || rest.suggested;
   const { status } = query;
-  if (status === undefined) return { status: narrowed ? null : "active", ...rest };
-  if (status === "all") return { status: null, ...rest };
-  return isTaskStatus(status) ? { status, ...rest } : `status が不正である: ${status}`;
+  if (query.upcoming === "1") {
+    if (status !== undefined && status !== "active") return "upcoming は status と一緒に指定できない";
+    return { status: "active", ...rest, timing: "upcoming", latestOnly: false };
+  }
+  if (status === undefined && narrowed) return { status: null, ...rest, timing: null, latestOnly: true };
+  if (status === undefined || status === "active") return { status: "active", ...rest, timing: "shown", latestOnly: false };
+  if (status === "all") return { status: null, ...rest, timing: null, latestOnly: false };
+  return isTaskStatus(status) ? { status, ...rest, timing: null, latestOnly: false } : `status が不正である: ${status}`;
 }
 
 function parseProjectChange(body: Body): ProjectChange | string {
@@ -437,25 +476,33 @@ function parseFields(body: Body): Partial<TaskFields> | string {
 
 const ULID = /^[0-9A-HJKMNP-TV-Z]{26}$/;
 
-function parseNewTask(body: Body): { fields: TaskFields; tags: string[]; id?: string } | string {
+/** recurrence は読んだだけの規則。省いた項目と日付は planSchedule が決める。 */
+type RecurrenceChange = { recurrence?: RecurrenceInput | null };
+
+function parseNewTask(body: Body): ({ fields: TaskFields; tags: string[]; id?: string } & RecurrenceChange) | string {
   if (body.id !== undefined && (typeof body.id !== "string" || !ULID.test(body.id))) return "id は ULID で指定する";
   const change = parseTaskChange({ ...body, status: undefined, title: body.title ?? "" });
   if (typeof change === "string") return change;
   const fields = { memo: null, hard_due: null, soft_target: null, project_id: null, ...change.fields };
-  return { fields: { ...fields, title: fields.title! }, tags: change.tags ?? [], id: body.id };
+  return { fields: { ...fields, title: fields.title! }, tags: change.tags ?? [], id: body.id, recurrence: change.recurrence };
 }
 
-function parseTaskChange(body: Body): TaskChange | string {
+function parseTaskChange(body: Body): (TaskChange & RecurrenceChange) | string {
   const fields = parseFields(body);
   if (typeof fields === "string") return fields;
-  const change: TaskChange = { fields };
+  const change: TaskChange & RecurrenceChange = { fields };
+  if (body.recurrence !== undefined) {
+    const recurrence = body.recurrence === null ? null : parseRecurrence(body.recurrence, parseDate);
+    if (typeof recurrence === "string") return recurrence;
+    change.recurrence = recurrence;
+  }
   if ("tags" in body) {
     const tags = parseTags(body.tags);
     if (!tags) return TAGS_ERROR;
     change.tags = tags;
   }
   if (body.status === undefined) {
-    return Object.keys(fields).length > 0 || change.tags ? change : "変更する項目が無い";
+    return Object.keys(fields).length > 0 || change.tags || change.recurrence !== undefined ? change : "変更する項目が無い";
   }
   if (!isTaskStatus(body.status)) return `status が不正である: ${String(body.status)}`;
   return { ...change, status: body.status };

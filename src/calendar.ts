@@ -44,13 +44,16 @@ async function syncRow(db: D1Database, calendar: Calendar, row: Row, now: Date):
   const fingerprint = JSON.stringify([entry.summary, entry.date]);
   if (fingerprint === row.fingerprint) return false;
   await calendar.put(entry);
-  await db
+  const { meta } = await db
     .prepare(
-      `INSERT INTO calendar_link (task_id, google_event_id, fingerprint, synced_at) VALUES (?, ?, ?, ?)
+      `INSERT INTO calendar_link (task_id, google_event_id, fingerprint, synced_at)
+       SELECT ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM task WHERE id = ?)
        ON CONFLICT (task_id) DO UPDATE SET fingerprint = excluded.fingerprint, synced_at = excluded.synced_at`,
     )
-    .bind(row.id, entry.id, fingerprint, now.toISOString())
+    .bind(row.id, entry.id, fingerprint, now.toISOString(), row.id)
     .run();
+  // 書いている間にタスクが消えていたら（繰り返しの完了の取り消しなど）、置いた予定も消す。残すと誰も消さない。
+  if (meta.changes === 0) await calendar.remove(entry.id);
   return true;
 }
 

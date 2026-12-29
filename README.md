@@ -38,6 +38,7 @@ Jottossは、続けることを最優先にした個人用のToDoアプリであ
 | Googleカレンダー同期（ハード期限を専用カレンダーへ片方向に流す） | 本番で動いている |
 | Claude 用の MCP サーバー（`/mcp`） | 本番で動いている |
 | 週次レビューのプッシュ通知（日曜20時、見直すものがある週だけ） | 本番に出し、鍵（`VAPID_KEY`）を置いた。通知を受け取る端末は、まだ登録していない |
+| 繰り返しタスク（毎日・曜日・平日・毎月・毎年・一定の間隔。API・CLI・MCP・PWA・Android。[決定](plans/recurring-tasks/decisions.md)） | 実装した。本番と実機にはまだ出していない |
 | プロジェクトと期限の提案 | まだ |
 
 決定の一覧は [plans/phase2-projects-tags/decisions.md](plans/phase2-projects-tags/decisions.md) にある。
@@ -173,10 +174,11 @@ aiminiでは、mac-serverの`deploy`がこの項目から`~/.config/jottoss/env`
 ローカルの `wrangler dev` に向けるときは `{"url": "http://localhost:8787"}` だけでよい。
 | コマンド | 用途 |
 | --- | --- |
-| `jt add <タイトル> [--due 日付] [--soft 日付] [--project 名前] [--tag 名前]...` | 投入する |
+| `jt add <タイトル> [--due 日付] [--soft 日付] [--project 名前] [--tag 名前]... [繰り返しの指定]` | 投入する |
 | `jt ls [--all] [--project 名前\|none] [--tag 名前]` | 一覧。絞り込むと全状態から探す |
+| `jt ls --upcoming` | 繰り返しの、まだ今やるに出ていない回 |
 | `jt find <語>` | タイトルで探す |
-| `jt edit <id> [--title 文] [--memo 文] [--due 日付\|none] [--project 名前\|none] [--tag 名前]... [--no-tags]` | 直す |
+| `jt edit <id> [--title 文] [--memo 文] [--due 日付\|none] [--project 名前\|none] [--tag 名前]... [--no-tags] [繰り返しの指定]` | 直す |
 | `jt review` | 今週のレビュー |
 | `jt done <id>` | 完了にする |
 | `jt drop <id>` | 捨てる。データは残り、`jt find` で見つかる |
@@ -193,10 +195,22 @@ aiminiでは、mac-serverの`deploy`がこの項目から`~/.config/jottoss/env`
 
 プロジェクトは名前の一部でも指定できる。`jt help` で使い方を表示する。
 
+繰り返しは、次の指定で決める。
+
+| 指定 | 意味 |
+| --- | --- |
+| `--repeat 規則` | `毎日`、`平日`、`毎週月水`、`毎月19日`、`毎年10月31日`、`2週間ごとの土曜`、`完了の6か月後` のように書く。`jt edit` では `none` でやめる |
+| `--hard`、`--soft-date` | 各回の日付をハード期限にするか、目安にするか |
+| `--from 日付` | 間隔を数える基準日 |
+| `--until 日付` | 終了日。この日の回までを作る |
+| `--lead 日数` | 何日前から今やるに出すか。既定は当日 |
+
+最初の回の日付は `--due` か `--soft` で決める。省くと、今日以降の最初の回になる。
+
 ### Claude から使う（MCP）
 
 同じ Worker が `https://jottoss.uskan.dev/mcp` で MCP サーバー（Streamable HTTP）を出す。
-Claude はここから、タスクの一覧・検索・投入・編集・完了、プロジェクトとタグ、タグの提案、週次レビューの仕分けを行える。
+Claude はここから、タスクの一覧・検索・投入・編集・完了と、繰り返しの指定を行える。プロジェクトとタグ、タグの提案、週次レビューの仕分けも行える。
 メモ（Inbox）の一覧・取得・投入・本文の編集・タスクにする（ToDoにする）と、メモとタスクの横断の検索も行える。メモの削除は置いていない。
 タグの提案の承認と却下は本人の操作なので、ツールには入れていない。
 ツールは REST API を呼ぶだけなので、検証・カレンダーへの反映・タグの提案は API と同じに動く。

@@ -5,6 +5,7 @@ import { useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { api } from "@/lib/api";
+import { waitingUntil } from "@/lib/recurrence";
 import { tagText } from "@/lib/tags";
 import type { Project, Task } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -20,6 +21,9 @@ export function taskMeta(task: Task, projects: Project[]): string {
   if (task.tags.length) parts.push(tagText(task.tags));
   if (task.hard_due) parts.push(`期限 ${task.hard_due}`);
   if (task.soft_target) parts.push(`目安 ${task.soft_target}`);
+  if (task.recurrence_label) parts.push(`繰り返し ${task.recurrence_label}`);
+  const from = waitingUntil(task);
+  if (from) parts.push(`${from} から今やるに出ます`);
   return parts.join("・");
 }
 

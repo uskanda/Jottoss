@@ -253,7 +253,11 @@ class HttpJottossApi(
         return MemoTask(answer.task, answer.created)
     }
 
-    override suspend fun today(): TaskList = call(TaskList.serializer(), HttpMethod.Get, "/api/tasks")
+    override suspend fun today(): TaskList {
+        val shown = call(TaskList.serializer(), HttpMethod.Get, "/api/tasks")
+        val later = call(TaskList.serializer(), HttpMethod.Get, "/api/tasks", query = mapOf("upcoming" to "1"))
+        return shown.copy(upcoming = later.tasks)
+    }
 
     override suspend fun addTask(
         id: String,

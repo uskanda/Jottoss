@@ -18,7 +18,7 @@ import androidx.sqlite.execSQL
         OutboxEntity::class,
         SyncMetaEntity::class,
     ],
-    version = 3,
+    version = 4,
 )
 @ConstructedBy(QuikDatabaseConstructor::class)
 abstract class QuikDatabase : RoomDatabase() {
@@ -109,6 +109,16 @@ val MIGRATION_2_3 =
                     "PRIMARY KEY(`id`))",
             )
             connection.execSQL("DELETE FROM sync_meta")
+        }
+    }
+
+/** Version 4 keeps how a task repeats. The next pull fills it in. */
+val MIGRATION_3_4 =
+    object : Migration(3, 4) {
+        override fun migrate(connection: SQLiteConnection) {
+            listOf("recurrence", "recurrenceLabel", "showFrom").forEach {
+                connection.execSQL("ALTER TABLE task ADD COLUMN $it TEXT")
+            }
         }
     }
 

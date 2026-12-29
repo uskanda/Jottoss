@@ -3,6 +3,27 @@
 export const TASK_STATUSES = ["active", "dormant", "someday", "done", "dropped"] as const;
 export type TaskStatus = (typeof TASK_STATUSES)[number];
 
+/** 繰り返しの各回の日付を入れる欄。 */
+export type DateField = "hard_due" | "soft_target";
+
+/** 繰り返しの規則。項目の意味はサーバーの src/domain/recurrence.ts にある。 */
+export type Recurrence = {
+  unit: "day" | "week" | "month" | "year";
+  interval: number;
+  basis: "schedule" | "completion";
+  /** 月曜が1、日曜が7。 */
+  weekdays: number[] | null;
+  month: number | null;
+  day: number | null;
+  anchor: string;
+  until: string | null;
+  lead_days: number;
+  date_field: DateField;
+};
+
+/** 送る規則。省いた項目はサーバーが埋める。 */
+export type RecurrenceInput = Pick<Recurrence, "unit"> & { [K in Exclude<keyof Recurrence, "unit">]?: Recurrence[K] | null };
+
 export type Task = {
   id: string;
   title: string;
@@ -10,6 +31,11 @@ export type Task = {
   status: TaskStatus;
   hard_due: string | null;
   soft_target: string | null;
+  recurrence: Recurrence | null;
+  /** 規則を短い日本語にしたもの。 */
+  recurrence_label: string | null;
+  /** 今やるに出し始める日。null はいつも出す。 */
+  show_from: string | null;
   project_id: string | null;
   tags: string[];
   suggested_tags: string[];
@@ -37,7 +63,9 @@ export type ReviewAction = "keep" | "someday" | "drop";
 export type ReviewItem = Task & { reviewed: boolean };
 export type WeeklyReview = { week: string; tasks: ReviewItem[]; dropped_this_week: number };
 
-export type TaskChange = Partial<Pick<Task, "title" | "memo" | "hard_due" | "soft_target" | "project_id" | "status" | "tags">>;
+export type TaskChange = Partial<Pick<Task, "title" | "memo" | "hard_due" | "soft_target" | "project_id" | "status" | "tags">> & {
+  recurrence?: RecurrenceInput | null;
+};
 
 export type NewTask = { id: string; title: string; project_id: string | null };
 

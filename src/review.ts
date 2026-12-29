@@ -28,7 +28,7 @@ export async function weeklyReview(
 /** 1件を仕分ける。仕分けられない状態なら null を返す。 */
 export async function sortTask(db: D1Database, task: Task, action: ReviewAction, now: Date, operator: Operator = "user") {
   const updated = await updateTask(db, task, { fields: {}, status: REVIEW_ACTIONS[action] }, "review", now, operator);
-  return updated && { task: updated, dropped_this_week: await droppedThisWeek(db, now) };
+  return updated && { task: updated.task, dropped_this_week: await droppedThisWeek(db, now) };
 }
 
 /** 今週（東京の ISO 週）に本人が捨てた件数。レビューに限らず数える。Claude が捨てたものは数えない。 */

@@ -66,7 +66,7 @@ async function send<T>(method: string, path: string, { type, body }: { type?: st
   return data;
 }
 
-export type TaskQuery = { status?: TaskStatus; project?: string; q?: string };
+export type TaskQuery = { status?: TaskStatus; project?: string; q?: string; upcoming?: "1" };
 
 /**
  * 一覧の絞り込みと並び。cursor は前の応答の nextCursor で、その続きを読む。limit は1回に読む件数（200まで）。
@@ -85,7 +85,8 @@ export const api = {
   listTasks: (q: TaskQuery = {}) => request<{ tasks: Task[]; dormant_count: number }>("GET", `/api/tasks${query(q)}`),
   getTask: (id: string) => request<{ task: Task }>("GET", `/api/tasks/${id}`),
   createTask: (task: NewTask) => request<{ task: Task }>("POST", "/api/tasks", task),
-  updateTask: (id: string, change: TaskChange) => request<{ task: Task }>("PATCH", `/api/tasks/${id}`, change),
+  /** next は、繰り返しのタスクを完了にしてできた次の回。 */
+  updateTask: (id: string, change: TaskChange) => request<{ task: Task; next: Task | null }>("PATCH", `/api/tasks/${id}`, change),
   resolveSuggestion: (id: string, action: "accept" | "dismiss", tag: string) =>
     request<{ task: Task }>("POST", `/api/tasks/${id}/suggestions/${action}`, { tag }),
 

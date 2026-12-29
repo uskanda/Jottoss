@@ -13,16 +13,22 @@ import app.quik.shared.sync.ApiException
 import app.quik.shared.sync.ApiFailure
 import app.quik.shared.sync.JottossApi
 import app.quik.shared.sync.TaskMemo
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flow
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlin.time.Instant
 
 data class TodayState(
-    /** The active tasks, the ones changed here included. */
+    /** The active tasks to do now, the ones changed here included. */
     val tasks: List<Task> = emptyList(),
+    /** Occurrences of repeating tasks whose day has not come, the nearest first. */
+    val upcoming: List<Task> = emptyList(),
     val dormantCount: Int = 0,
     val reviewPending: Boolean = false,
     /** When the list last matched the server; null before it ever did. */
@@ -52,12 +58,25 @@ class TodayStore(
     private val newId: () -> String,
     /** Sends what waits in the outbox, without waiting for it. */
     private val send: () -> Unit,
+    /** [send], then reads the list again. The server adds and removes occurrences of a repeating task by itself. */
+    private val refreshLater: () -> Unit,
 ) {
+    /** Today in Japan. An occurrence comes into the list on its day, also while the app stays open. */
+    private val day: Flow<String> =
+        flow {
+            while (true) {
+                emit(tokyoDate(clock.nowMillis()))
+                delay(DAY_CHECK_MILLIS)
+            }
+        }.distinctUntilChanged()
+
     val state: Flow<TodayState> =
-        combine(db.taskDao().observeActive(), db.metaDao().observeAll(), db.outboxDao().observeAll()) { tasks, meta, outbox ->
+        combine(db.taskDao().observeActive(), db.metaDao().observeAll(), db.outboxDao().observeAll(), day) { tasks, meta, outbox, day ->
             val values = meta.associate { it.name to it.value }
+            val (later, shown) = tasks.map { it.toTask() }.partition { it.showFrom != null && it.showFrom > day }
             TodayState(
-                tasks = tasks.map { it.toTask() },
+                tasks = shown,
+                upcoming = later.sortedWith(compareBy({ it.showFrom }, { it.id })),
                 dormantCount = values[MetaKey.DORMANT_COUNT]?.toIntOrNull() ?: 0,
                 reviewPending = values[MetaKey.REVIEW_PENDING] == "true",
                 readAt = values[MetaKey.LAST_PULL]?.toLongOrNull(),
@@ -95,18 +114,44 @@ class TodayStore(
     /** Puts a task back into 今やる: the undo of [complete]. */
     suspend fun restore(id: String) = move(id, ACTIVE)
 
+    /**
+     * Saves [edit], made on a screen that showed [task]. A date goes to the server only when the user chose it: the
+     * server keeps a date it is sent, and otherwise picks the first day that fits the rule.
+     */
     suspend fun edit(
-        id: String,
+        task: Task,
         edit: TaskEdit,
     ) {
+        val before = task.repeatForm(tokyoDate(clock.nowMillis()))
+        val rule = edit.recurrence
+        // Changing which date the rule fills moves the date between the two fields. The server does that move.
+        val swapped =
+            rule != null && rule.dateField != before.field && edit.hardDue == task.softTarget && edit.softTarget == task.hardDue
+        // Clearing both dates alone would end the repeat, so the rule goes along and the server fills in a date.
+        val emptied = rule != null && edit.hardDue == null && edit.softTarget == null
+        // An earlier change still waiting here may make the server fill in a date, so the end of a repeat says both dates.
+        val ended = rule == null && task.recurrence != null
         val fields =
             buildJsonObject {
                 put("title", edit.title)
                 put("memo", edit.memo)
-                put("hard_due", edit.hardDue)
-                put("soft_target", edit.softTarget)
+                if (ended || (!swapped && edit.hardDue != task.hardDue)) put("hard_due", edit.hardDue)
+                if (ended || (!swapped && edit.softTarget != task.softTarget)) put("soft_target", edit.softTarget)
+                if (emptied || rule != before.rule()) {
+                    put("recurrence", rule?.let { TaskJson.encodeToJsonElement(Recurrence.serializer(), it) } ?: JsonNull)
+                }
             }
-        patch(id, fields) { it.copy(title = edit.title, memo = edit.memo, hardDue = edit.hardDue, softTarget = edit.softTarget) }
+        patch(task.id, fields) {
+            it.copy(
+                title = edit.title,
+                memo = edit.memo,
+                hardDue = edit.hardDue,
+                softTarget = edit.softTarget,
+                recurrence = rule?.let { r -> TaskJson.encodeToString(Recurrence.serializer(), r) },
+                recurrenceLabel = rule?.label(),
+                showFrom = it.showFrom.takeIf { rule != null },
+            )
+        }
     }
 
     private suspend fun move(
@@ -119,10 +164,15 @@ class TodayStore(
         fields: JsonObject,
         change: (TaskEntity) -> TaskEntity,
     ) {
+        // A task that is not on the device, such as one just completed, may repeat too.
+        var repeats = true
         replicator.enqueue(OutboxKind.PATCH_TASK, id, fields.toString()) {
-            db.taskDao().get(id)?.let { db.taskDao().upsert(change(it)) }
+            db.taskDao().get(id)?.let {
+                repeats = it.recurrence != null
+                db.taskDao().upsert(change(it))
+            }
         }
-        send()
+        if (repeats) refreshLater() else send()
     }
 
     /**
@@ -148,5 +198,6 @@ class TodayStore(
     private companion object {
         const val ACTIVE = "active"
         const val DONE = "done"
+        const val DAY_CHECK_MILLIS = 60_000L
     }
 }

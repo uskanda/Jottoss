@@ -10,9 +10,11 @@ import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
 import { api, UiError } from "@/lib/api";
+import { scheduleChange, toRepeatForm, waitingUntil } from "@/lib/recurrence";
 import { splitTags } from "@/lib/tags";
-import type { Task, TaskChange, TaskStatus } from "@/lib/types";
+import type { DateField, Task, TaskChange, TaskStatus } from "@/lib/types";
 import { useApp } from "./app-provider";
+import { RepeatField } from "./repeat-field";
 import { TagField } from "./tag-field";
 
 type Editing = { task: Task; onSaved: () => void } | null;
@@ -38,6 +40,7 @@ function EditorForm({ task, onSaved, onClose }: { task: Task; onSaved: () => voi
   const [memo, setMemo] = useState(task.memo ?? "");
   const [hardDue, setHardDue] = useState(task.hard_due ?? "");
   const [softTarget, setSoftTarget] = useState(task.soft_target ?? "");
+  const [repeat, setRepeat] = useState(() => toRepeatForm(task));
   const [projectId, setProjectId] = useState(task.project_id ?? "");
   const [tagsText, setTagsText] = useState(task.tags.join(" "));
   const [error, setError] = useState<string | null>(null);
@@ -47,26 +50,48 @@ function EditorForm({ task, onSaved, onClose }: { task: Task; onSaved: () => voi
   // アーカイブしたプロジェクトは、今そのタスクが入っているときと、選んだ後にアーカイブされたときだけ選択肢に残す。
   const options = projects.filter((p) => p.status === "active" || p.id === task.project_id || p.id === projectId);
 
+  /** 繰り返しを選ぶまでは、今の日付に合わせて繰り返しの欄の初めの値を決め直す。 */
+  const changeDates = (hard: string, soft: string) => {
+    setHardDue(hard);
+    setSoftTarget(soft);
+    setRepeat((r) => (r.kind === "none" ? toRepeatForm({ recurrence: null, hard_due: hard || null, soft_target: soft || null }) : r));
+  };
+
+  /** 日付の種類を変えたら、入れてある日付もその欄に移す。移す先にもう日付があれば、そのままにする。 */
+  const changeField = (field: DateField) => {
+    setRepeat((r) => ({ ...r, field }));
+    if (field === "hard_due" && !hardDue) {
+      setHardDue(softTarget);
+      setSoftTarget("");
+    }
+    if (field === "soft_target" && !softTarget) {
+      setSoftTarget(hardDue);
+      setHardDue("");
+    }
+  };
+
   const submit = async (event: FormEvent) => {
     event.preventDefault();
+    const schedule = scheduleChange(task, { hard_due: hardDue || null, soft_target: softTarget || null }, repeat);
+    if (typeof schedule === "string") return setError(schedule);
     const next = {
       title: title.trim(),
       memo: memo.trim() || null,
-      hard_due: hardDue || null,
-      soft_target: softTarget || null,
       project_id: projectId || null,
     };
-    const change: TaskChange = Object.fromEntries(
-      Object.entries(next).filter(([key, value]) => value !== task[key as keyof typeof next]),
-    );
+    const change: TaskChange = {
+      ...Object.fromEntries(Object.entries(next).filter(([key, value]) => value !== task[key as keyof typeof next])),
+      ...schedule,
+    };
     const tags = splitTags(tagsText);
     if (tags.join("\n") !== task.tags.join("\n")) change.tags = tags;
     if (Object.keys(change).length === 0) return onClose();
     setSaving(true);
     try {
-      await api.updateTask(task.id, change);
+      const { task: saved } = await api.updateTask(task.id, change);
+      const from = waitingUntil(saved);
       onClose();
-      toast("直しました");
+      toast(from ? `直しました。${from} から今やるに出ます` : "直しました");
       onSaved();
     } catch (e) {
       // 入れた内容は残し、ダイアログの中で理由を伝える。
@@ -83,7 +108,7 @@ function EditorForm({ task, onSaved, onClose }: { task: Task; onSaved: () => voi
     try {
       await api.updateTask(task.id, { status: "dropped" });
       onClose();
-      toast("捨てました。やらないと決められました", {
+      toast(task.recurrence ? "捨てました。繰り返しも終わりにしました" : "捨てました。やらないと決められました", {
         action: {
           label: "元に戻す",
           // 捨てたものから戻せる先は今やるだけである（src/domain/task.ts の遷移表）。
@@ -124,7 +149,7 @@ function EditorForm({ task, onSaved, onClose }: { task: Task; onSaved: () => voi
             {task.source_memo_id
               ? `「${task.title}」を消して、ToDo にする前のメモに戻します。`
               : `「${task.title}」を消して、タイトルだけをメモに残します。`}
-            メモ欄・期限・プロジェクト・タグは消え、元に戻せません。直しかけの内容も保存しません。
+            メモ欄・期限・繰り返し・プロジェクト・タグは消え、元に戻せません。直しかけの内容も保存しません。
           </DialogDescription>
         </DialogHeader>
         {error && (
@@ -148,7 +173,7 @@ function EditorForm({ task, onSaved, onClose }: { task: Task; onSaved: () => voi
     <form onSubmit={submit} autoComplete="off" className="grid gap-4">
       <DialogHeader>
         <DialogTitle>タスクを直す</DialogTitle>
-        <DialogDescription className="sr-only">タイトル・メモ・期限・プロジェクト・タグを直す</DialogDescription>
+        <DialogDescription className="sr-only">タイトル・メモ・期限・繰り返し・プロジェクト・タグを直す</DialogDescription>
       </DialogHeader>
 
       <Field label="タイトル" htmlFor={`${id}-title`}>
@@ -161,15 +186,17 @@ function EditorForm({ task, onSaved, onClose }: { task: Task; onSaved: () => voi
 
       <div className="grid grid-cols-2 gap-3">
         <Field label="ハード期限" htmlFor={`${id}-hard`}>
-          <Input id={`${id}-hard`} type="date" value={hardDue} onChange={(e) => setHardDue(e.target.value)} aria-describedby={`${id}-hard-help`} />
+          <Input id={`${id}-hard`} type="date" value={hardDue} onChange={(e) => changeDates(e.target.value, softTarget)} aria-describedby={`${id}-hard-help`} />
         </Field>
         <Field label="目安" htmlFor={`${id}-soft`}>
-          <Input id={`${id}-soft`} type="date" value={softTarget} onChange={(e) => setSoftTarget(e.target.value)} />
+          <Input id={`${id}-soft`} type="date" value={softTarget} onChange={(e) => changeDates(hardDue, e.target.value)} />
         </Field>
         <p id={`${id}-hard-help`} className="col-span-2 -mt-2 text-sm text-muted-foreground">
           ハード期限は本当の締切です。付けたタスクは寝かせに移りません。
         </p>
       </div>
+
+      <RepeatField value={repeat} onChange={setRepeat} onFieldChange={changeField} />
 
       <Field label="プロジェクト" htmlFor={`${id}-project`}>
         <NativeSelect id={`${id}-project`} value={projectId} onChange={(e) => setProjectId(e.target.value)}>

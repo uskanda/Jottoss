@@ -17,6 +17,7 @@ import app.quik.shared.sync.AttachmentDto
 import app.quik.shared.sync.JottossApi
 import app.quik.shared.sync.MemoDto
 import app.quik.shared.sync.SyncJson
+import app.quik.shared.task.Recurrence
 import app.quik.shared.task.Task
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -391,7 +392,7 @@ class Replicator(
                 // A refused change waits for the user in 設定 and does not hold the list back.
                 if (db.outboxDao().all().none { it.kind in TASK_KINDS && !it.failed }) {
                     val list = server.today()
-                    db.taskDao().replaceAll(list.tasks.map { it.toEntity() })
+                    db.taskDao().replaceAll((list.tasks + list.upcoming).distinctBy { it.id }.map { it.toEntity() })
                     putMeta(MetaKey.DORMANT_COUNT, list.dormantCount.toString())
                     // The band is an extra: the list stays usable when only this call fails.
                     val pending =
@@ -578,6 +579,9 @@ fun Task.toEntity() =
         tags = tags.joinToString("\n"),
         createdAt = createdAt,
         sourceMemoId = sourceMemoId,
+        recurrenceLabel = recurrenceLabel,
+        recurrence = recurrence?.let { SyncJson.encodeToString(Recurrence.serializer(), it) },
+        showFrom = showFrom,
     )
 
 fun TaskEntity.toTask() =
@@ -596,4 +600,7 @@ fun TaskEntity.toTask() =
         tags = tags.split('\n').filter { it.isNotEmpty() },
         createdAt = createdAt,
         sourceMemoId = sourceMemoId,
+        recurrenceLabel = recurrenceLabel,
+        recurrence = recurrence?.let { SyncJson.decodeFromString(Recurrence.serializer(), it) },
+        showFrom = showFrom,
     )

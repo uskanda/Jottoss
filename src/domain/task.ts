@@ -1,3 +1,5 @@
+import type { Schedule } from "./recurrence";
+
 export const TASK_STATUSES = ["active", "dormant", "someday", "done", "dropped"] as const;
 export type TaskStatus = (typeof TASK_STATUSES)[number];
 
@@ -7,13 +9,14 @@ export type Actor = "user" | "claude" | "cron";
 /** 要求を送ったのが本人か Claude か。Cron の処理には使わない。 */
 export type Operator = Exclude<Actor, "cron">;
 
-export type Task = {
+export type Task = Schedule & {
   id: string;
   title: string;
   memo: string | null;
   status: TaskStatus;
-  hard_due: string | null; // YYYY-MM-DD (Asia/Tokyo)
-  soft_target: string | null; // YYYY-MM-DD (Asia/Tokyo)
+  // hard_due と soft_target は YYYY-MM-DD (Asia/Tokyo)。繰り返しの列と合わせて Schedule にある
+  recurrence_label: string | null; // 規則を日本語にした短い文
+  previous_task_id: string | null; // 繰り返しの、前の回のタスク
   project_id: string | null; // 0〜1個のプロジェクトに属する
   tags: string[]; // 本人が確定したタグの名前。名前の順
   suggested_tags: string[]; // 承認待ちの提案。承認するまでタグとしては数えない

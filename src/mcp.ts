@@ -18,6 +18,8 @@ const INSTRUCTIONS = `Jottoss は、続けることを最優先にした本人�
 - hard_due は本当の締切、soft_target は目安である。どちらも YYYY-MM-DD（日本時間）で書く。
 - 7日間触らなかったタスクは、毎日の処理で自動的に「寝かせ」（dormant）になる。寝かせにする操作は無い。
 - 週次レビューでは、寝かせ・いつかのタスクを「続ける」「いつか」「捨てる」に仕分ける。捨てることは成功として扱う。
+- 繰り返しは recurrence で指定する。完了にすると次の回のタスクができ、応答の next に入る。次の回は、その日が来るまで今やるに出ない（list_tasks の upcoming で見られる）。
+- 繰り返しのタスクを捨てると、繰り返しも終わる。
 - タグは suggest_tags で提案できる。承認と却下は本人がアプリで行う。
 - タスクの id は、完全な id か末尾6文字で指定できる。プロジェクトは名前か、1つに決まる名前の一部で指定できる。
 
@@ -32,6 +34,28 @@ const INSTRUCTIONS = `Jottoss は、続けることを最優先にした本人�
 class ToolError extends Error {}
 
 const DATE = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe("YYYY-MM-DD（日本時間）");
+const RECURRENCE = z
+  .object({
+    unit: z.enum(["day", "week", "month", "year"]),
+    interval: z.number().int().min(1).optional().describe("間隔の数。既定は1。隔週なら unit は week で 2"),
+    basis: z
+      .enum(["schedule", "completion"])
+      .optional()
+      .describe("schedule（既定）は基準日から数える。completion は完了した日から数える（「完了の6か月後」など。曜日や日は指定できない）"),
+    weekdays: z.array(z.number().int().min(1).max(7)).nullable().optional().describe("unit が week のときの曜日。月曜が1、日曜が7。平日毎日は [1,2,3,4,5]"),
+    month: z.number().int().min(1).max(12).nullable().optional().describe("unit が year のときの月。day と一緒に指定する"),
+    day: z.number().int().min(1).max(31).nullable().optional().describe("unit が month か year のときの日。その日が無い月では月末になる。31 は毎月末日"),
+    anchor: DATE.nullable().optional().describe("間隔を数え始める基準日。省くと最初の回の日付"),
+    until: DATE.nullable().optional().describe("終了日。この日までの回を作る"),
+    lead_days: z.number().int().min(0).optional().describe("日付の何日前から今やるに出すか。既定は0（当日）"),
+    date_field: z
+      .enum(["hard_due", "soft_target"])
+      .optional()
+      .describe("各回の日付を入れる欄。省くと、日付のある欄を使い、どちらも無ければ soft_target にする"),
+  })
+  .describe(
+    "繰り返しの規則。最初の回の日付は hard_due か soft_target で指定し、省くと今日以降の最初の回になる。例: 毎月19日は {unit: month, day: 19}、隔週の土曜は {unit: week, interval: 2, weekdays: [6]}",
+  );
 const TASK_ID = z.string().min(1).describe("タスクの id。完全な id か、末尾6文字");
 
 export function mcpServer(api: CallApi): McpServer {
@@ -131,25 +155,27 @@ export function mcpServer(api: CallApi): McpServer {
     {
       title: "タスクの一覧",
       description:
-        "タスクを一覧する。何も指定しなければ今やるもの（active）だけを返す。query・project・tag・suggested のどれかを指定すると、状態に関係なく探す。",
+        "タスクを一覧する。何も指定しなければ今やるもの（active）だけを返す。繰り返しの、まだ日付が来ていない回は含まず、upcoming_count に件数だけを返す。query・project・tag・suggested のどれかを指定すると、状態に関係なく探す。",
       inputSchema: z.object({
         status: z.enum([...TASK_STATUSES, "all"]).optional().describe("状態で絞る。all は全状態"),
         query: z.string().optional().describe("タイトルに含まれる語"),
         project: z.string().optional().describe("プロジェクトの名前。none は未分類"),
         tag: z.string().optional().describe("タグの名前"),
         suggested: z.boolean().optional().describe("true なら承認待ちのタグの提案があるものだけ"),
+        upcoming: z.boolean().optional().describe("true なら、まだ今やるに出ていない繰り返しの回だけを、出る日の順に返す"),
       }),
       annotations: readOnly,
     },
-    tool(async (args: { status?: string; query?: string; project?: string; tag?: string; suggested?: boolean }) => {
+    tool(async (args: { status?: string; query?: string; project?: string; tag?: string; suggested?: boolean; upcoming?: boolean }) => {
       const query = new URLSearchParams();
       if (args.status) query.set("status", args.status);
       if (args.query) query.set("q", args.query);
       if (args.project) query.set("project", args.project === "none" ? "none" : (await projectId(args.project))!);
       if (args.tag) query.set("tag", args.tag);
       if (args.suggested) query.set("suggested", "1");
-      const { tasks, dormant_count } = await request("GET", `/api/tasks?${query}`);
-      return { tasks: await present(tasks), dormant_count };
+      if (args.upcoming) query.set("upcoming", "1");
+      const { tasks, dormant_count, upcoming_count } = await request("GET", `/api/tasks?${query}`);
+      return { tasks: await present(tasks), dormant_count, upcoming_count };
     }),
   );
 
@@ -176,10 +202,11 @@ export function mcpServer(api: CallApi): McpServer {
         soft_target: DATE.optional().describe("目安の日。YYYY-MM-DD"),
         project: z.string().optional().describe("プロジェクトの名前"),
         tags: z.array(z.string()).optional().describe("タグの名前。本人が言ったときだけ付ける"),
+        recurrence: RECURRENCE.optional(),
       }),
       annotations: writes,
     },
-    tool(async (args: { title: string; memo?: string; hard_due?: string; soft_target?: string; project?: string; tags?: string[] }) => {
+    tool(async (args: { title: string; project?: string; [key: string]: unknown }) => {
       const { project, ...rest } = args;
       const { task } = await request("POST", "/api/tasks", { ...rest, project_id: await projectId(project) });
       return presentOne(task);
@@ -191,7 +218,7 @@ export function mcpServer(api: CallApi): McpServer {
     {
       title: "タスクを直す",
       description:
-        "タスクの項目や状態を変える。書いた項目だけを変える。null を渡すとその項目を消す。tags は付け直しで、渡したタグだけが残る。状態は active・someday・done・dropped に変えられる（dormant は毎日の処理だけが決める）。",
+        "タスクの項目や状態を変える。書いた項目だけを変える。null を渡すとその項目を消す。tags は付け直しで、渡したタグだけが残る。状態は active・someday・done・dropped に変えられる（dormant は毎日の処理だけが決める）。recurrence は規則の付け直しで、省いた項目は既定に戻る。繰り返しのタスクを done にすると、応答の next に次の回が入る。",
       inputSchema: z.object({
         id: TASK_ID,
         title: z.string().min(1).optional(),
@@ -200,6 +227,7 @@ export function mcpServer(api: CallApi): McpServer {
         soft_target: DATE.nullable().optional(),
         project: z.string().nullable().optional().describe("プロジェクトの名前。null で未分類にする"),
         tags: z.array(z.string()).optional(),
+        recurrence: RECURRENCE.nullable().optional().describe("繰り返しの規則。null で繰り返しをやめる"),
         status: z.enum(["active", "someday", "done", "dropped"]).optional(),
       }),
       annotations: writes,
@@ -208,7 +236,8 @@ export function mcpServer(api: CallApi): McpServer {
       const { id, project, ...rest } = args;
       const change: Record<string, unknown> = { ...rest };
       if (project !== undefined) change.project_id = await projectId(project);
-      return presentOne((await request("PATCH", `/api/tasks/${await taskId(id)}`, change)).task);
+      const { task, next } = await request("PATCH", `/api/tasks/${await taskId(id)}`, change);
+      return { ...(await presentOne(task)), next: next && (await presentOne(next)).task };
     }),
   );
 
