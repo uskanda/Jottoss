@@ -18,6 +18,7 @@ import { memoRoutes } from "./memo-routes";
 import { forwarderFromEnv, runForwarding, type Forwarder } from "./forwarding";
 import { createWebMemo, editWebMemo, getMemo, listMemos } from "./memos";
 import { newId } from "./domain/id";
+import { isActor, listEvents, MAX_EVENTS, MAX_WEEKS, weeklyStats, type EventFilter } from "./history";
 import { exportAll, listBackups, readBackup, runBackup } from "./export";
 import { fxTwitter, type PostSource } from "./xpost";
 import { vapidPublicKey } from "./webpush";
@@ -332,6 +333,20 @@ export function createApp(deps: Deps) {
     return c.json(await syncAll(c.env.DB, calendar, deps.now()));
   });
 
+  // 週ごとの件数。投入・完了・捨てた・寝かせに落ちた・寝かせから戻したを、行為者で分けて返す。
+  app.get("/api/stats", async (c) => {
+    const weeks = Number(c.req.query("weeks") ?? "8");
+    if (!Number.isInteger(weeks) || weeks < 1 || weeks > MAX_WEEKS) return c.json({ error: `weeks は1から${MAX_WEEKS}の整数にする` }, 400);
+    return c.json({ weeks: await weeklyStats(c.env.DB, deps.now(), weeks) });
+  });
+
+  // 操作の記録。行為者・期間・タスクで絞り、新しい順に返す。
+  app.get("/api/events", async (c) => {
+    const filter = parseEventFilter(c.req.query());
+    if (typeof filter === "string") return c.json({ error: filter }, 400);
+    return c.json({ events: await listEvents(c.env.DB, filter) });
+  });
+
   // 全部の書き出し。タスク・出来事・プロジェクト・タグ・メモ・メディアとブックマークの行を JSON で返す。
   app.get("/api/export", async (c) => {
     const now = deps.now();
@@ -431,6 +446,16 @@ function parseListFilter(query: Record<string, string | undefined>): ListFilter 
   if (status === undefined || status === "active") return { status: "active", ...rest, timing: "shown", latestOnly: false };
   if (status === "all") return { status: null, ...rest, timing: null, latestOnly: false };
   return isTaskStatus(status) ? { status, ...rest, timing: null, latestOnly: false } : `status が不正である: ${status}`;
+}
+
+function parseEventFilter(query: Record<string, string | undefined>): EventFilter | string {
+  const { by, since, until, task } = query;
+  if (by !== undefined && !isActor(by)) return "by は user / claude / cron のどれかにする";
+  const dates = { since: since === undefined ? null : parseDate(since), until: until === undefined ? null : parseDate(until) };
+  if (dates.since === undefined || dates.until === undefined) return "since と until は YYYY-MM-DD で指定する";
+  const limit = Number(query.limit ?? "50");
+  if (!Number.isInteger(limit) || limit < 1 || limit > MAX_EVENTS) return `limit は1から${MAX_EVENTS}の整数にする`;
+  return { actor: by ?? null, since: dates.since, until: dates.until, taskId: task?.trim() || null, limit };
 }
 
 function parseProjectChange(body: Body): ProjectChange | string {

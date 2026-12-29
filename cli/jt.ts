@@ -3,6 +3,7 @@
 import { writeFile } from "node:fs/promises";
 import { createInterface } from "node:readline/promises";
 import { type Config, ConfigError, loadConfig, nodeDeps } from "./config.ts";
+import { eventLine, statsLines, type LoggedEvent, type WeekStats } from "./history.ts";
 import { parseRepeat } from "./repeat.ts";
 
 type Task = {
@@ -60,6 +61,9 @@ const USAGE = `使い方:
   jt memo tag <id> [+]名前... [-名前]...  タグを足す（+ は省ける）・外す。ほかのタグは残る
   jt memo find <語>              アーカイブも含めて本文で探す
   jt memo task <id> [--title 文] メモからタスクを作る（メモは残る。同じメモからは1つだけ）
+  jt stats [--weeks 数]          週ごとの件数（投入・完了・捨てた・寝かせへ・寝かせから）。既定は8週
+  jt log [--by user|claude|cron] [--since 日付] [--until 日付] [--task id] [--limit 数]
+                       操作の記録を新しい順に出す（既定は50件）。編集は、変えた項目と前後の値も出す
   jt export [--out ファイル]     全部を JSON で書き出す（省くと標準出力。添付とメディアの実体は入らない）
   jt backup            毎日の処理がクラウド（R2）に置いたバックアップの一覧（新しい30日分）
   jt backup get <日付> [--out ファイル]   その日のバックアップを取り出す
@@ -490,6 +494,24 @@ async function memo(config: Config, args: string[]) {
   console.log(memos.length > 0 ? memos.map(memoLine).join("\n") : "メモはありません。");
 }
 
+async function stats(config: Config, args: string[]) {
+  const weeks = takeOption(args, "--weeks");
+  const { weeks: list } = await api<{ weeks: WeekStats[] }>(config, "GET", `/api/stats${weeks === undefined ? "" : `?weeks=${encodeURIComponent(weeks)}`}`);
+  console.log(statsLines(list).join("\n"));
+}
+
+async function log(config: Config, args: string[]) {
+  const query = new URLSearchParams();
+  for (const name of ["by", "since", "until", "limit"]) {
+    const value = takeOption(args, `--${name}`);
+    if (value !== undefined) query.set(name, value);
+  }
+  const task = takeOption(args, "--task");
+  if (task !== undefined) query.set("task", (await resolveTask(config, task)).id);
+  const { events } = await api<{ events: LoggedEvent[] }>(config, "GET", `/api/events?${query}`);
+  console.log(events.length > 0 ? events.map(eventLine).join("\n") : "当てはまる記録はありません。");
+}
+
 /** JSON をファイルに書くか、標準出力に出す。 */
 async function emit(data: unknown, out: string | undefined, what: string) {
   const text = `${JSON.stringify(data, null, 2)}\n`;
@@ -558,6 +580,8 @@ async function main(argv: string[]) {
     dismiss: (config, args) => resolveSuggestions(config, args, "dismiss"),
     calendar,
     memo,
+    stats,
+    log,
     export: exportAll,
     backup,
   };

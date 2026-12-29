@@ -15,10 +15,13 @@ import { acceptStatement, dismissStatements, retagStatements, suggestStatements,
 
 export type TaskEvent = { task_id: string; at: string; actor: Actor } & (
   | { kind: "created" }
-  | { kind: "edited" }
+  | { kind: "edited"; changes?: Changes }
   | { kind: "status_changed"; from: TaskStatus; to: TaskStatus }
   | { kind: "presented"; review_week: string }
 );
+
+/** 編集で変えた項目と、その前後の値。項目は task の列の名前か tags。 */
+export type Changes = Record<string, { from: unknown; to: unknown }>;
 
 /** 追記を効かせる条件。SQL の WHERE 句とその値。 */
 export type Guard = { where: string; params: string[] };
@@ -31,12 +34,37 @@ export function eventStatement(db: D1Database, e: TaskEvent, guard: Guard = { wh
   const from = e.kind === "status_changed" ? e.from : null;
   const to = e.kind === "status_changed" ? e.to : e.kind === "created" ? "active" : null;
   const week = e.kind === "presented" ? e.review_week : null;
+  const changes = e.kind === "edited" && e.changes && Object.keys(e.changes).length > 0 ? JSON.stringify(e.changes) : null;
   return db
     .prepare(
-      `INSERT INTO task_event (id, task_id, kind, from_status, to_status, actor, review_week, at)
-       SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE ${guard.where}`,
+      `INSERT INTO task_event (id, task_id, kind, from_status, to_status, actor, review_week, changes, at)
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${guard.where}`,
     )
-    .bind(newId(new Date(e.at)), e.task_id, e.kind, from, to, e.actor, week, e.at, ...guard.params);
+    .bind(newId(new Date(e.at)), e.task_id, e.kind, from, to, e.actor, week, changes, e.at, ...guard.params);
+}
+
+/** キーの順に関係なく、同じ値か。 */
+function sameValue(a: unknown, b: unknown): boolean {
+  const canon = (v: unknown): unknown =>
+    v && typeof v === "object" && !Array.isArray(v)
+      ? Object.fromEntries(Object.entries(v).sort(([x], [y]) => (x < y ? -1 : 1)).map(([k, w]) => [k, canon(w)]))
+      : v;
+  return JSON.stringify(canon(a)) === JSON.stringify(canon(b));
+}
+
+/**
+ * 編集で実際に変わった項目と、その前後の値。同じ値を書いただけの項目は入れない。
+ * occurs_on は繰り返しの中の数え方で、本人が見る値ではないので入れない。
+ */
+function changesOf(task: Task, change: TaskChange): Changes {
+  const after: Record<string, unknown> = { ...change.fields, ...change.schedule, ...(change.tags && { tags: [...change.tags].sort() }) };
+  const before: Record<string, unknown> = { ...task, tags: [...task.tags].sort() };
+  const changes: Changes = {};
+  for (const [key, to] of Object.entries(after)) {
+    if (key === "occurs_on" || to === undefined) continue;
+    if (!sameValue(before[key] ?? null, to ?? null)) changes[key] = { from: before[key] ?? null, to: to ?? null };
+  }
+  return changes;
 }
 
 /**
@@ -357,7 +385,7 @@ export async function updateTask(
       db
         .prepare(`UPDATE task SET ${columns.map((c) => `${c} = ?, `).join("")}${touched}updated_at = ? WHERE id = ?`)
         .bind(...columns.map((c) => values[c] ?? null), ...(touched ? [at] : []), at, task.id),
-      eventStatement(db, { kind: "edited", task_id: task.id, at, actor: operator }),
+      eventStatement(db, { kind: "edited", task_id: task.id, at, actor: operator, changes: changesOf(task, change) }),
       ...(change.tags ? retagStatements(db, "task", task.id, change.tags, now) : []),
     );
   }
@@ -405,7 +433,13 @@ export async function resolveSuggestion(
       ? [
           acceptStatement(db, task.id, name),
           db.prepare("UPDATE task SET last_touched_at = ?, updated_at = ? WHERE id = ?").bind(at, at, task.id),
-          eventStatement(db, { kind: "edited", task_id: task.id, at, actor: "user" }),
+          eventStatement(db, {
+            kind: "edited",
+            task_id: task.id,
+            at,
+            actor: "user",
+            changes: { tags: { from: task.tags, to: [...task.tags, name].sort() } },
+          }),
         ]
       : dismissStatements(db, task.id, name),
   );

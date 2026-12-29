@@ -242,6 +242,44 @@ export function mcpServer(api: CallApi): McpServer {
   );
 
   server.registerTool(
+    "get_stats",
+    {
+      title: "週ごとの統計",
+      description:
+        "週ごと（日本時間の月曜始まり）の件数を、新しい週から返す。added は投入、done は完了、dropped は捨てた、dormant は寝かせに落ちた、revived は寝かせから今やるに戻した件数。それぞれ行為者（user は本人、claude は Claude、cron は毎日の処理）で分かれる。取り消した完了と、繰り返しで自動にできた次の回は数えない。",
+      inputSchema: z.object({ weeks: z.number().int().min(1).max(52).optional().describe("今週から数えた週の数。既定は8") }),
+      annotations: readOnly,
+    },
+    tool(async ({ weeks }: { weeks?: number }) => request("GET", `/api/stats${weeks ? `?weeks=${weeks}` : ""}`)),
+  );
+
+  server.registerTool(
+    "list_events",
+    {
+      title: "操作の記録",
+      description:
+        "タスクへの操作の記録を新しい順に返す。kind は created（投入）・edited（編集）・status_changed（状態の変更）・presented（週次レビューに出した）。edited の changes に、変えた項目と前後の値が入る（記録を始める前の編集は null）。Claude 自身の操作を見直すときは by を claude にする。",
+      inputSchema: z.object({
+        by: z.enum(["user", "claude", "cron"]).optional().describe("行為者で絞る"),
+        since: DATE.optional().describe("この日以降（その日を含む）"),
+        until: DATE.optional().describe("この日まで（その日を含む）"),
+        task: TASK_ID.optional(),
+        limit: z.number().int().min(1).max(500).optional().describe("返す件数。既定は50"),
+      }),
+      annotations: readOnly,
+    },
+    tool(async (args: { by?: string; since?: string; until?: string; task?: string; limit?: number }) => {
+      const query = new URLSearchParams();
+      if (args.by) query.set("by", args.by);
+      if (args.since) query.set("since", args.since);
+      if (args.until) query.set("until", args.until);
+      if (args.task) query.set("task", await taskId(args.task));
+      if (args.limit) query.set("limit", String(args.limit));
+      return request("GET", `/api/events?${query}`);
+    }),
+  );
+
+  server.registerTool(
     "list_projects",
     {
       title: "プロジェクトの一覧",
