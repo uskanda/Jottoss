@@ -1,3 +1,4 @@
+import { uncheckAll } from "./domain/checklist";
 import { suggestDate } from "./domain/dateword";
 import { newId } from "./domain/id";
 import type { DateSuggestion } from "./domain/dateword";
@@ -304,7 +305,7 @@ export type TaskUpdate = { task: Task; next: Task | null };
 
 /**
  * 完了したタスクから次の回を作る。done の行を書く前に、まだ完了していないときだけ効くようにする。
- * タグは、同じ batch で先に付け直したものを写す。
+ * タグは、同じ batch で先に付け直したものを写す。メモ欄はチェックを外して写す。
  */
 function nextTaskStatements(db: D1Database, task: Task, id: string, schedule: Schedule, now: Date, actor: Operator): D1PreparedStatement[] {
   const at = now.toISOString();
@@ -315,7 +316,8 @@ function nextTaskStatements(db: D1Database, task: Task, id: string, schedule: Sc
       {
         id,
         title: task.title,
-        memo: task.memo,
+        // メモ欄のチェックリストは、次の回では外して始める。
+        memo: task.memo && uncheckAll(task.memo),
         status: "active",
         project_id: task.project_id,
         previous_task_id: task.id,

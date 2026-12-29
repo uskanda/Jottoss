@@ -1,19 +1,19 @@
 "use client";
 
 import { CircleSlash, SkipForward, StickyNote } from "lucide-react";
-import { useId, useState, type FormEvent } from "react";
+import { useId, useRef, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
-import { Textarea } from "@/components/ui/textarea";
 import { api, UiError } from "@/lib/api";
 import { scheduleChange, toRepeatForm, waitingUntil } from "@/lib/recurrence";
 import { splitTags } from "@/lib/tags";
 import type { DateField, Task, TaskChange, TaskStatus } from "@/lib/types";
 import { useApp } from "./app-provider";
+import { MemoField } from "./memo-field";
 import { RepeatField } from "./repeat-field";
 import { TagField } from "./tag-field";
 
@@ -38,6 +38,9 @@ function EditorForm({ task, onSaved, onClose }: { task: Task; onSaved: () => voi
   const id = useId();
   const [title, setTitle] = useState(task.title);
   const [memo, setMemo] = useState(task.memo ?? "");
+  // 最後に保存したメモ欄。チェックの付け外しはその場で保存するので、開いたときのタスクとは変わっていく。
+  const savedMemo = useRef(task.memo);
+  const saveQueue = useRef<Promise<unknown>>(Promise.resolve());
   const [hardDue, setHardDue] = useState(task.hard_due ?? "");
   const [softTarget, setSoftTarget] = useState(task.soft_target ?? "");
   const [repeat, setRepeat] = useState(() => toRepeatForm(task));
@@ -81,8 +84,11 @@ function EditorForm({ task, onSaved, onClose }: { task: Task; onSaved: () => voi
       memo: memo.trim() || null,
       project_id: projectId || null,
     };
+    // 送っている途中のチェックがあれば、済むのを待つ。
+    await saveQueue.current;
+    const before = { ...task, memo: savedMemo.current };
     const change: TaskChange = {
-      ...Object.fromEntries(Object.entries(next).filter(([key, value]) => value !== task[key as keyof typeof next])),
+      ...Object.fromEntries(Object.entries(next).filter(([key, value]) => value !== before[key as keyof typeof next])),
       ...schedule,
     };
     if (repeat.kind === "none") {
@@ -105,6 +111,27 @@ function EditorForm({ task, onSaved, onClose }: { task: Task; onSaved: () => voi
       if (!(e instanceof UiError)) console.error(e);
       setSaving(false);
     }
+  };
+
+  // チェックの付け外しは、「保存する」を待たずにその場で保存する。閉じても付けた印が残るようにするためである。
+  // 書きかけのメモ欄も一緒に保存する。ほかの欄の書きかけは保存しない。続けて押しても、押した順に送る。
+  const toggleCheck = (next: string) => {
+    const previous = memo;
+    setMemo(next);
+    setError(null);
+    saveQueue.current = saveQueue.current.then(async () => {
+      const text = next.trim() || null;
+      try {
+        await api.updateTask(task.id, { memo: text });
+        savedMemo.current = text;
+        onSaved();
+      } catch (e) {
+        // 付けた印を戻す。その後に書いた文字は消さない。
+        setMemo((now) => (now === next ? previous : now));
+        setError(e instanceof UiError ? e.message : "チェックを保存できませんでした。もう一度試してください。");
+        if (!(e instanceof UiError)) console.error(e);
+      }
+    });
   };
 
   // 捨てるのは取り消せる操作なので、確かめずに行い、トーストで元に戻せるようにする。
@@ -210,7 +237,7 @@ function EditorForm({ task, onSaved, onClose }: { task: Task; onSaved: () => voi
       </Field>
 
       <Field label="メモ" htmlFor={`${id}-memo`}>
-        <Textarea id={`${id}-memo`} value={memo} onChange={(e) => setMemo(e.target.value)} rows={3} />
+        <MemoField id={`${id}-memo`} value={memo} onChange={setMemo} onToggle={toggleCheck} />
       </Field>
 
       <div className="grid grid-cols-2 gap-3">

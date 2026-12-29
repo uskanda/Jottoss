@@ -279,9 +279,15 @@ Service Token を通すポリシーは、アクションを Service Auth にす�
 | POST | `/api/tasks` | 投入（title だけで可） |
 | GET | `/api/tasks` | 一覧。既定は active。応答に寝かせの件数を含める |
 | GET | `/api/tasks?status=dormant` | 状態を指定した一覧 |
-| GET | `/api/tasks?upcoming=1` | 繰り返しの、まだ今やるに出ていない回。既定の応答には件数の `upcoming_count` だけを含める |
+| GET | `/api/tasks?upcoming=1` | まだ今やるに出ていないもの（繰り返しの先の回と、`show_from` を決めたタスク）。既定の応答には件数の `upcoming_count` だけを含める |
 | GET | `/api/tasks?q=税金` | 状態に関係なくタイトルの部分一致で検索。次の回ができた完了済みの回は出さない |
-| PATCH | `/api/tasks/{id}` | 状態・期限・繰り返しの変更。状態遷移表に無い遷移は拒否する。完了で次の回ができたら `next` に入れて返す |
+| PATCH | `/api/tasks/{id}` | 状態・期限・繰り返し・今やるに出す日（`show_from`）の変更。日付は `明日`・`来週金曜`・`12/31` のような語でも渡せる。状態遷移表に無い遷移は拒否する。完了で次の回ができたら `next` に入れて返す |
+| POST | `/api/tasks/{id}/skip` | 繰り返しのこの回を飛ばす。完了の記録を作らず、日付を次の回へ進める。`{"undo": true}` で直前に飛ばしたのを戻す（[決定](../plans/dates/decisions.md)） |
+| POST | `/api/tasks/{id}/date-suggestion/accept`、`dismiss` | タイトルの日付の語から読んだ候補（`date_suggestion`）を、付けるか消す |
+| GET | `/api/stats?weeks=8` | 週ごとの投入・完了・捨てた・寝かせに落ちた・寝かせから戻した件数。行為者で分ける（[決定](../plans/stats-log/decisions.md)） |
+| GET | `/api/events` | 操作の記録。`by`・`since`・`until`・`task`・`limit` で絞る。編集は `changes` に前後の値が入る |
+| GET | `/api/export` | 全部の書き出し（JSON。[決定](../plans/export-backup/decisions.md)） |
+| GET・POST | `/api/backups`、GET `/api/backups/{date}` | R2 のバックアップの一覧、今すぐ置く、その日の中身 |
 | GET | `/api/review` | 今週のレビュー対象3〜5件 |
 | POST | `/api/review/{id}` | keep / someday / drop の仕分け |
 | GET | `/api/push/key` | 通知の購読に使う公開鍵。鍵を設定していなければ 503 |

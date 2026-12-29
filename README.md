@@ -39,7 +39,11 @@ Jottossは、続けることを最優先にした個人用のToDoアプリであ
 | Claude 用の MCP サーバー（`/mcp`） | 本番で動いている |
 | 週次レビューのプッシュ通知（日曜20時、見直すものがある週だけ） | 本番に出し、鍵（`VAPID_KEY`）を置いた。通知を受け取る端末は、まだ登録していない |
 | 繰り返しタスク（毎日・曜日・平日・毎月・毎年・一定の間隔。API・CLI・MCP・PWA・Android。[決定](plans/recurring-tasks/decisions.md)） | 実装した。本番と実機にはまだ出していない |
-| プロジェクトと期限の提案 | まだ |
+| 全部の書き出し（JSON）と、R2 への毎日のバックアップ（新しい30日分。[決定](plans/export-backup/decisions.md)） | 実装した。本番にはまだ出していない |
+| 週ごとの統計と操作記録（`jt stats`、`jt log`、MCP。編集は変えた項目と前後の値も残す。[決定](plans/stats-log/decisions.md)） | 実装した。本番にはまだ出していない |
+| 単発タスクの「今やるに出す日」、繰り返しの「この回を飛ばす」、タイトルの日付の語からの期限の候補（[決定](plans/dates/decisions.md)） | 実装した。本番にはまだ出していない。Android は、出す日を決める欄と飛ばすボタンと候補の表示を持たない |
+| メモ欄のチェックリスト（`- [ ]` の行をチェックでき、画面の操作でも作れる。PWA だけ。[決定](plans/memo-checklist/decisions.md)） | 実装した。本番にはまだ出していない |
+| プロジェクトの提案 | まだ |
 
 決定の一覧は [plans/phase2-projects-tags/decisions.md](plans/phase2-projects-tags/decisions.md) にある。
 
@@ -98,6 +102,8 @@ make web-dev  # 画面を直しながら見る。make dev を動かしたまま�
 | `web/` | PWA（Next.js・shadcn/ui）。`make web` で `web/out` に書き出し、同じ Worker が Workers Static Assets として配る。作るときの決まりは[デザイン規約](docs/design-system.md)にある |
 | `.claude/skills/ui-ux-pro-max/` | 画面の設計の相談に使う UI/UX Pro Max skill（MIT ライセンス） |
 | `migrations/` | D1 のスキーマ |
+| `src/export.ts`、`src/history.ts` | 書き出しとバックアップ、統計と操作記録 |
+| `src/domain/dateword.ts`、`src/domain/checklist.ts` | 日付の語の読み方、メモ欄のチェックリスト |
 | `src/mcp.ts` | MCP サーバーのツール。REST API を同じ Worker の中で呼ぶ |
 | `src/memos.ts`、`src/memo-routes.ts` | メモ（Inbox）の保存と API。Quik のサーバーから引き継いだ。型は `src/memo-contract.ts` |
 | `src/library.ts`、`src/library-routes.ts` | メディアとブックマークの保存と API。型は `src/library-contract.ts` |
@@ -174,11 +180,13 @@ aiminiでは、mac-serverの`deploy`がこの項目から`~/.config/jottoss/env`
 ローカルの `wrangler dev` に向けるときは `{"url": "http://localhost:8787"}` だけでよい。
 | コマンド | 用途 |
 | --- | --- |
-| `jt add <タイトル> [--due 日付] [--soft 日付] [--project 名前] [--tag 名前]... [繰り返しの指定]` | 投入する |
+| `jt add <タイトル> [--due 日付] [--soft 日付] [--show 日付] [--project 名前] [--tag 名前]... [繰り返しの指定]` | 投入する。`--show` は今やるに出す日（繰り返しには使えない） |
 | `jt ls [--all] [--project 名前\|none] [--tag 名前]` | 一覧。絞り込むと全状態から探す |
-| `jt ls --upcoming` | 繰り返しの、まだ今やるに出ていない回 |
+| `jt ls --upcoming` | まだ今やるに出ていないもの（繰り返しの先の回と、出す日を決めたタスク） |
 | `jt find <語>` | タイトルで探す |
-| `jt edit <id> [--title 文] [--memo 文] [--due 日付\|none] [--project 名前\|none] [--tag 名前]... [--no-tags] [繰り返しの指定]` | 直す |
+| `jt edit <id> [--title 文] [--memo 文] [--due 日付\|none] [--soft 日付\|none] [--show 日付\|none] [--project 名前\|none] [--tag 名前]... [--no-tags] [繰り返しの指定]` | 直す |
+| `jt date <id> [--dismiss]` | タイトルから読んだ日付の候補を付ける。`--dismiss` は候補を消す |
+| `jt skip <id> [--undo]` | 繰り返しのこの回を飛ばす。完了にせず、日付を次の回へ進める。`--undo` で直前に飛ばしたのを戻す |
 | `jt review` | 今週のレビュー |
 | `jt done <id>` | 完了にする |
 | `jt drop <id>` | 捨てる。データは残り、`jt find` で見つかる |
@@ -192,6 +200,10 @@ aiminiでは、mac-serverの`deploy`がこの項目から`~/.config/jottoss/env`
 | `jt memo [--archive\|--all]` | メモの一覧。既定は Inbox |
 | `jt memo add <本文>`、`jt memo find <語>` | メモを書く・アーカイブも含めて探す |
 | `jt memo task <id> [--title 文]` | メモからタスクを作る。メモは残り、同じメモからは1つだけ |
+| `jt stats [--weeks 数]` | 週ごとの件数（投入・完了・捨てた・寝かせへ・寝かせから）。本人のほかの行為者がいる週は内訳も出す |
+| `jt log [--by user\|claude\|cron] [--since 日付] [--until 日付] [--task id] [--limit 数]` | 操作の記録を新しい順に出す。編集は、変えた項目と前後の値も出す |
+| `jt export [--out ファイル]` | 全部を JSON で書き出す。添付とメディアの実体は入らない |
+| `jt backup`、`jt backup get <日付> [--out ファイル]`、`jt backup now` | R2 のバックアップの一覧・取り出し・今すぐ置く |
 
 プロジェクトは名前の一部でも指定できる。`jt help` で使い方を表示する。
 
@@ -207,10 +219,15 @@ aiminiでは、mac-serverの`deploy`がこの項目から`~/.config/jottoss/env`
 
 最初の回の日付は `--due` か `--soft` で決める。省くと、今日以降の最初の回になる。
 
+日付（`--due`・`--soft`・`--show`）は、`YYYY-MM-DD` のほか、`明日`、`金曜`、`来週金曜`、`12/31`、`月末`、`3日後` のような語でも書ける。
+読むのはサーバーで、決まった規則で今日（日本時間）を基準に日付にする。
+タイトルにこうした語があると、日付の候補として出る。候補は `jt date <id>` か PWA のチップで付けるまで、日付にならない。
+
 ### Claude から使う（MCP）
 
 同じ Worker が `https://jottoss.uskan.dev/mcp` で MCP サーバー（Streamable HTTP）を出す。
-Claude はここから、タスクの一覧・検索・投入・編集・完了と、繰り返しの指定を行える。プロジェクトとタグ、タグの提案、週次レビューの仕分けも行える。
+Claude はここから、タスクの一覧・検索・投入・編集・完了と、繰り返しの指定、回を飛ばすことを行える。プロジェクトとタグ、タグの提案、週次レビューの仕分けも行える。
+週ごとの統計（`get_stats`）と操作の記録（`list_events`）も読める。日付の候補を付けることと断ることは本人の操作なので、ツールには入れていない。
 メモ（Inbox）の一覧・取得・投入・本文の編集・タスクにする（ToDoにする）と、メモとタスクの横断の検索も行える。メモの削除は置いていない。
 タグの提案の承認と却下は本人の操作なので、ツールには入れていない。
 ツールは REST API を呼ぶだけなので、検証・カレンダーへの反映・タグの提案は API と同じに動く。
