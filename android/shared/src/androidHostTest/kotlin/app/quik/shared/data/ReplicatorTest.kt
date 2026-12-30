@@ -228,6 +228,98 @@ class ReplicatorTest {
         }
 
     @Test
+    fun theDayATaskComesIntoTodayIsKeptAndSentOnlyWhenItChanges() =
+        runBlocking {
+            now = Instant.parse("2026-12-29T03:00:00Z").toEpochMilliseconds()
+            val task = server.task("t1", "年賀状を出す").copy(showFrom = "2027-01-05")
+            server.tasks["t1"] = task
+            replicator.pull()
+            assertEquals(
+                listOf("t1"),
+                today.state
+                    .first()
+                    .upcoming
+                    .map { it.id },
+            )
+
+            // Another field changes: the day stays here and is not sent.
+            today.edit(task, TaskEdit("年賀状を買う", null, null, null, null, "2027-01-05"))
+            assertEquals(
+                "2027-01-05",
+                today.state
+                    .first()
+                    .upcoming
+                    .single()
+                    .showFrom,
+            )
+            // The owner takes the day off: the task shows at once.
+            today.edit(task.copy(title = "年賀状を買う"), TaskEdit("年賀状を買う", null, null, null, null, null))
+            assertEquals(
+                listOf("t1"),
+                today.state
+                    .first()
+                    .tasks
+                    .map { it.id },
+            )
+            replicator.flush()
+
+            assertEquals(setOf("title", "memo"), server.patches[0].keys)
+            assertEquals(JsonNull, server.patches[1]["show_from"])
+        }
+
+    @Test
+    fun aHardDueBeforeTheChosenDayTakesTheDayOff() =
+        runBlocking {
+            val task = server.task("t1", "年賀状を出す").copy(showFrom = "2027-01-05")
+            server.tasks["t1"] = task
+            replicator.pull()
+
+            today.edit(task, TaskEdit(task.title, null, "2027-01-03", null, null, "2027-01-05"))
+            replicator.flush()
+
+            assertEquals(JsonNull, server.patches.single()["show_from"])
+        }
+
+    @Test
+    fun skippingMovesARepeatingTaskOnAndCanBeTakenBack() =
+        runBlocking {
+            now = Instant.parse("2026-12-29T03:00:00Z").toEpochMilliseconds()
+            server.tasks["t1"] = server.task("t1", "燃えるごみ").copy(softTarget = "2026-12-29", recurrence = MONTHLY)
+            replicator.pull()
+            assertEquals(
+                listOf("t1"),
+                today.state
+                    .first()
+                    .tasks
+                    .map { it.id },
+            )
+
+            assertEquals("2027-01-05", today.skip("t1").softTarget)
+            assertEquals(
+                listOf("t1"),
+                today.state
+                    .first()
+                    .upcoming
+                    .map { it.id },
+            )
+            assertTrue(
+                today.state
+                    .first()
+                    .tasks
+                    .isEmpty(),
+            )
+
+            today.skip("t1", undo = true)
+            assertEquals(
+                listOf("t1"),
+                today.state
+                    .first()
+                    .tasks
+                    .map { it.id },
+            )
+        }
+
+    @Test
     fun clearingTheDateOfARepeatingTaskKeepsTheRule() =
         runBlocking {
             val task = server.task("t1", "仏花を買う").copy(softTarget = "2027-01-19", recurrence = MONTHLY.copy(anchor = "2027-01-19"))

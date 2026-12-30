@@ -67,8 +67,11 @@ import app.quik.shared.task.TodayState
 import app.quik.shared.task.repeatForm
 import app.quik.shared.task.tokyoDate
 import app.quik.shared.text.shortDate
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
@@ -144,7 +147,7 @@ fun TodayScreen(nav: Navigator) {
                             modifier = Modifier.semantics { stateDescription = if (showUpcoming) "開いている" else "閉じている" },
                         ) {
                             Text(
-                                "これから出る繰り返し ${state.upcoming.size}件 ${if (showUpcoming) "▴" else "▾"}",
+                                "これから出るもの ${state.upcoming.size}件 ${if (showUpcoming) "▴" else "▾"}",
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
@@ -356,7 +359,11 @@ fun TaskDetailScreen(
     var memo by remember(task.id) { mutableStateOf(task.memo.orEmpty()) }
     var hardDue by remember(task.id) { mutableStateOf(task.hardDue) }
     var softTarget by remember(task.id) { mutableStateOf(task.softTarget) }
+    // A repeating task takes its day from the rule, so the field holds only the day of a task that does not repeat.
+    val shownBefore = task.showFrom.takeIf { task.recurrence == null }
+    var showFrom by remember(task.id) { mutableStateOf(shownBefore) }
     var working by remember(task.id) { mutableStateOf(false) }
+    var skipping by remember(task.id) { mutableStateOf(false) }
     var error by remember(task.id) { mutableStateOf<String?>(null) }
     var confirmingMemo by remember(task.id) { mutableStateOf(false) }
     val original = remember(task.id) { task.repeatForm(tokyoDate(System.currentTimeMillis())) }
@@ -366,7 +373,8 @@ fun TaskDetailScreen(
             memo.trim().ifEmpty { null } != task.memo ||
             hardDue != task.hardDue ||
             softTarget != task.softTarget ||
-            repeat.rule() != original.rule()
+            repeat.rule() != original.rule() ||
+            (repeat.kind == RepeatKind.NONE && showFrom != shownBefore)
     val canAct = !working
 
     /** Until the user chooses how the task repeats, the choices start from the date it has now. */
@@ -405,6 +413,14 @@ fun TaskDetailScreen(
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            if (repeat.kind == RepeatKind.NONE) {
+                DateField("今やるに出す日", showFrom) { showFrom = it }
+                Text(
+                    "付けると、その日まで今やるに出ません。「これから出るもの」にあります。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             RepeatFields(repeat, onChange = { next ->
                 // The date follows the field it is kept in, unless that field already has one.
                 if (next.field != repeat.field) {
@@ -424,9 +440,15 @@ fun TaskDetailScreen(
                     enabled = canAct && changed && title.isNotBlank(),
                     onClick = {
                         val chosen = if (repeat.field == TaskDateField.HARD_DUE) hardDue else softTarget
-                        error = repeat.problem(first = chosen ?: tokyoDate(System.currentTimeMillis()))
+                        val shown = showFrom.takeIf { repeat.kind == RepeatKind.NONE }
+                        error =
+                            if (shown != null && hardDue != null && shown > hardDue!!) {
+                                "今やるに出す日は、期限より後にできません。"
+                            } else {
+                                repeat.problem(first = chosen ?: tokyoDate(System.currentTimeMillis()))
+                            }
                         if (error == null) {
-                            val edit = TaskEdit(title.trim(), memo.trim().ifEmpty { null }, hardDue, softTarget, repeat.rule())
+                            val edit = TaskEdit(title.trim(), memo.trim().ifEmpty { null }, hardDue, softTarget, repeat.rule(), shown)
                             act({ container.today.edit(task, edit) }) { notices.show("保存しました") }
                         }
                     },
@@ -452,7 +474,47 @@ fun TaskDetailScreen(
                     }) { Text("完了にする") }
                 }
             }
-            TextButton(enabled = canAct, onClick = { confirmingMemo = true }) { Text(if (working) "メモに戻しています…" else "メモに戻す") }
+            if (task.recurrence != null && task.status != TaskStatus.DONE && task.status != TaskStatus.DROPPED) {
+                // It can be taken back, so it is not asked first. The server works out the next day, so it waits for it.
+                OutlinedButton(enabled = canAct, onClick = {
+                    working = true
+                    skipping = true
+                    error = null
+                    // The answer may come after the screen is left, so the notice and its undo do not hang on the screen.
+                    container.scope.launch {
+                        val answer = runCatching { container.today.skip(task.id) }
+                        withContext(Dispatchers.Main) {
+                            val open = scope.isActive
+                            skipping = false
+                            working = false
+                            val failure = answer.exceptionOrNull()
+                            val moved = answer.getOrNull()
+                            if (moved == null) {
+                                val why = "飛ばせませんでした。${(failure as? ApiException)?.message.orEmpty()}"
+                                if (open) error = why else notices.show(why)
+                                return@withContext
+                            }
+                            val next = (moved.hardDue ?: moved.softTarget)?.let { "次は ${shortDate(it)} です" }.orEmpty()
+                            if (open) nav.back()
+                            notices.show("この回を飛ばしました。$next", action = "元に戻す") {
+                                container.scope.launch {
+                                    try {
+                                        container.today.skip(task.id, undo = true)
+                                    } catch (e: ApiException) {
+                                        withContext(Dispatchers.Main) { notices.show("元に戻せませんでした。${e.message}") }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }) { Text(if (skipping) "飛ばしています…" else "この回を飛ばす") }
+                Text(
+                    "完了にせず、次の回へ進めます。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            TextButton(enabled = canAct, onClick = { confirmingMemo = true }) { Text(if (working && !skipping) "メモに戻しています…" else "メモに戻す") }
         }
     }
 

@@ -1,3 +1,4 @@
+import type { DateSuggestion } from "./dateword";
 import type { Schedule } from "./recurrence";
 
 export const TASK_STATUSES = ["active", "dormant", "someday", "done", "dropped"] as const;
@@ -20,6 +21,7 @@ export type Task = Schedule & {
   project_id: string | null; // 0〜1個のプロジェクトに属する
   tags: string[]; // 本人が確定したタグの名前。名前の順
   suggested_tags: string[]; // 承認待ちの提案。承認するまでタグとしては数えない
+  date_suggestion: DateSuggestion | null; // タイトルの日付の語から読んだ、期限か目安の候補。本人が付けるまで日付にはしない
   source_memo_id: string | null; // 「ToDoにする」で作ったときの元のメモ（Inbox）の id
   last_touched_at: string; // ISO 8601 UTC。本人の操作でだけ進む（Claude が active に戻したときも進む）
   created_at: string;

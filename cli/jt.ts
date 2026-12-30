@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 // jt: Jottoss の CLI。Node 24 の型除去でそのまま動くよう、消せる型注釈だけを使う。
+import { writeFile } from "node:fs/promises";
 import { createInterface } from "node:readline/promises";
 import { type Config, ConfigError, loadConfig, nodeDeps } from "./config.ts";
+import { eventLine, statsLines, type LoggedEvent, type WeekStats } from "./history.ts";
 import { parseRepeat } from "./repeat.ts";
 
 type Task = {
@@ -16,6 +18,7 @@ type Task = {
   project_id: string | null;
   tags: string[];
   suggested_tags: string[];
+  date_suggestion: { field: string; date: string; phrase: string } | null;
 };
 type Project = { id: string; name: string; status: string; tags: string[]; active_count: number };
 type ReviewTask = Task & { reviewed: boolean };
@@ -30,20 +33,23 @@ type Memo = {
 };
 
 const USAGE = `使い方:
-  jt add <タイトル> [--due 日付] [--soft 日付] [--project 名前] [--tag 名前]...
-                       投入する（--due はハード期限、--soft は目安。日付は YYYY-MM-DD）
+  jt add <タイトル> [--due 日付] [--soft 日付] [--show 日付] [--project 名前] [--tag 名前]...
+                       投入する（--due はハード期限、--soft は目安。日付は下の「日付」を見る。
+                       --show は今やるに出す日で、その日まで一覧に出ない。繰り返しには使えない）
          [--repeat 規則] [--hard|--soft-date] [--until 日付] [--from 日付] [--lead 日数]
                        繰り返しにする（下の「繰り返し」を見る）
   jt ls [--all|--upcoming] [--project 名前|none] [--tag 名前] [--suggested]
                        active の一覧（--all は全状態。絞り込むと全状態から探す。
-                       --suggested は承認待ちの提案があるもの。--upcoming は繰り返しの、これから出る回）
+                       --suggested は承認待ちの提案があるもの。--upcoming は、これから出るもの）
   jt find <語>         状態に関係なくタイトルで探す
-  jt edit <id> [--title 文] [--memo 文] [--due 日付|none] [--soft 日付|none]
+  jt edit <id> [--title 文] [--memo 文] [--due 日付|none] [--soft 日付|none] [--show 日付|none]
                [--project 名前|none] [--tag 名前]... [--no-tags]
                [--repeat 規則|none] [--hard|--soft-date] [--until 日付|none] [--from 日付] [--lead 日数]
                        直す。--tag は付け直しで、書いたタグだけが残る
   jt review            今週のレビュー（続ける / いつか / 捨てる）
   jt done <id>         完了にする。繰り返しなら次の回ができる（id は一覧に出る末尾6文字でよい）
+  jt date <id> [--dismiss]  タイトルから読んだ日付の候補を付ける（--dismiss は候補を消す）
+  jt skip <id> [--undo]  繰り返しのこの回を飛ばす（完了にせず、日付を次の回へ進める。--undo で直前に飛ばしたのを戻す）
   jt drop <id>         捨てる（データは残る。探すと見つかり、jt restore で戻せる）
   jt restore <id>      今やるに戻す（捨てた・完了・寝かせ・いつかから）
   jt project           プロジェクトの一覧（--all はアーカイブも）
@@ -59,6 +65,18 @@ const USAGE = `使い方:
   jt memo tag <id> [+]名前... [-名前]...  タグを足す（+ は省ける）・外す。ほかのタグは残る
   jt memo find <語>              アーカイブも含めて本文で探す
   jt memo task <id> [--title 文] メモからタスクを作る（メモは残る。同じメモからは1つだけ）
+  jt stats [--weeks 数]          週ごとの件数（投入・完了・捨てた・寝かせへ・寝かせから）。既定は8週
+  jt log [--by user|claude|cron] [--since 日付] [--until 日付] [--task id] [--limit 数]
+                       操作の記録を新しい順に出す（既定は50件）。編集は、変えた項目と前後の値も出す
+  jt export [--out ファイル]     全部を JSON で書き出す（省くと標準出力。添付とメディアの実体は入らない）
+  jt backup            毎日の処理がクラウド（R2）に置いたバックアップの一覧（新しい30日分）
+  jt backup get <日付> [--out ファイル]   その日のバックアップを取り出す
+  jt backup now        今すぐ1つ置く（その日のものを置き換える）
+
+日付: YYYY-MM-DD のほか、明日、明後日、金曜、来週金曜、12/31、3月15日、月末、来月末、週末、3日後 のように書ける。
+  読むのはサーバーで、今日（日本時間）を基準にする。--due・--soft・--show で使える。
+  タイトルにこうした語があると、日付の候補として出る。「まで」「〆」「締切」があれば期限、無ければ目安の候補になる。
+  候補は jt date <id> で付けるまで、日付にならない。タイトルは書き換えない。
 
 繰り返し: --repeat に次のように書く。完了にすると次の回ができ、その日が来ると今やるに出る。
   毎日、平日、毎週土曜、月・水、毎月19日、毎月末日、毎年10月31日
@@ -137,8 +155,11 @@ function line(task: Task): string {
   if (task.hard_due) parts.push(`期限 ${task.hard_due}`);
   if (task.soft_target) parts.push(`目安 ${task.soft_target}`);
   if (task.recurrence_label) parts.push(`繰り返し ${task.recurrence_label}`);
+  if (task.date_suggestion) parts.push(`日付の候補 ${dateSuggested(task.date_suggestion)}`);
   return parts.join("  ");
 }
+
+const dateSuggested = (s: { field: string; date: string }) => `${s.field === "hard_due" ? "期限" : "目安"} ${s.date}`;
 
 function takeOption(args: string[], name: string): string | undefined {
   const i = args.indexOf(name);
@@ -216,7 +237,7 @@ function takeRecurrence(args: string[]): (current: Record<string, unknown> | nul
   };
 }
 
-/** 今やるにまだ出ていない繰り返しなら、出る日を添える。 */
+/** 今やるにまだ出ていないものなら、出る日を添える。 */
 function whenShown(task: Task): string {
   const today = new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Tokyo" });
   return task.show_from && task.show_from > today ? `（${task.show_from} に今やるへ出ます）` : "";
@@ -225,13 +246,19 @@ function whenShown(task: Task): string {
 async function add(config: Config, args: string[]) {
   const hard_due = takeOption(args, "--due");
   const soft_target = takeOption(args, "--soft");
+  const show_from = takeOption(args, "--show");
   const project_id = await takeProject(config, args);
   const tags = takeOptions(args, "--tag");
   const recurrence = takeRecurrence(args)(null);
   const title = args.join(" ").trim();
   if (!title) throw new CliError("タイトルを書く。例: jt add 税金の書類を出す");
-  const { task } = await api<{ task: Task }>(config, "POST", "/api/tasks", { title, hard_due, soft_target, project_id, tags, recurrence });
+  const { task } = await api<{ task: Task }>(config, "POST", "/api/tasks", { title, hard_due, soft_target, show_from, project_id, tags, recurrence });
   console.log(`入れました: ${line(task)}${whenShown(task)}`);
+  const suggested = task.date_suggestion;
+  if (suggested) {
+    console.log(`「${suggested.phrase}」を ${dateSuggested(suggested)} と読みました。まだ付けていません。`);
+    console.log(`付ける: jt date ${shortId(task.id)}   候補を消す: jt date ${shortId(task.id)} --dismiss`);
+  }
 }
 
 async function ls(config: Config, args: string[]) {
@@ -254,12 +281,12 @@ async function ls(config: Config, args: string[]) {
     `/api/tasks?${query}`,
   );
   if (upcoming) {
-    console.log(tasks.length > 0 ? tasks.map((t) => `${line(t)}${whenShown(t)}`).join("\n") : "これから出る回はありません。");
+    console.log(tasks.length > 0 ? tasks.map((t) => `${line(t)}${whenShown(t)}`).join("\n") : "これから出るものはありません。");
     return;
   }
   const empty = narrowed ? "当てはまるタスクはありません。" : all ? "タスクはまだありません。" : "今やるものはありません。";
   console.log(tasks.length > 0 ? tasks.map(line).join("\n") : empty);
-  if (!all && !narrowed && upcoming_count > 0) console.log(`\nこれから出る繰り返し ${upcoming_count}件（jt ls --upcoming で見る）`);
+  if (!all && !narrowed && upcoming_count > 0) console.log(`\nこれから出るもの ${upcoming_count}件（jt ls --upcoming で見る）`);
   if (!all && !narrowed && dormant_count > 0) console.log(`\n寝かせ ${dormant_count}件（jt ls --all で全部を見る）`);
 }
 
@@ -277,6 +304,25 @@ async function done(config: Config, args: string[]) {
   console.log(`完了にしました: ${line(updated)}`);
   if (next) console.log(`次の回: ${line(next)}${whenShown(next)}`);
   else if (updated.recurrence) console.log("終了日になったので、繰り返しはこれで終わりです。");
+}
+
+/** タイトルから読んだ日付の候補を、付けるか消す。 */
+async function date(config: Config, args: string[]) {
+  const dismiss = takeFlag(args, "--dismiss");
+  const task = await resolveTask(config, args[0]);
+  if (!task.date_suggestion) throw new CliError("このタスクに日付の候補は無い");
+  const { task: updated } = await api<{ task: Task }>(config, "POST", `/api/tasks/${task.id}/date-suggestion/${dismiss ? "dismiss" : "accept"}`);
+  await loadProjects(config);
+  console.log(`${dismiss ? "候補を消しました" : "付けました"}: ${line(updated)}`);
+}
+
+async function skip(config: Config, args: string[]) {
+  const undo = takeFlag(args, "--undo");
+  const task = await resolveTask(config, args[0]);
+  const { task: moved } = await api<{ task: Task }>(config, "POST", `/api/tasks/${task.id}/skip`, undo ? { undo: true } : {});
+  await loadProjects(config);
+  console.log(`${undo ? "飛ばしたのを戻しました" : "この回を飛ばしました"}: ${line(moved)}${whenShown(moved)}`);
+  if (!undo) console.log(`元に戻すには: jt skip ${shortId(moved.id)} --undo`);
 }
 
 async function drop(config: Config, args: string[]) {
@@ -299,6 +345,7 @@ async function edit(config: Config, args: string[]) {
     memo: dateOrNone(takeOption(args, "--memo")),
     hard_due: dateOrNone(takeOption(args, "--due")),
     soft_target: dateOrNone(takeOption(args, "--soft")),
+    show_from: dateOrNone(takeOption(args, "--show")),
     project_id: await takeProject(config, args),
   };
   const tags = takeOptions(args, "--tag");
@@ -485,6 +532,59 @@ async function memo(config: Config, args: string[]) {
   console.log(memos.length > 0 ? memos.map(memoLine).join("\n") : "メモはありません。");
 }
 
+async function stats(config: Config, args: string[]) {
+  const weeks = takeOption(args, "--weeks");
+  const { weeks: list } = await api<{ weeks: WeekStats[] }>(config, "GET", `/api/stats${weeks === undefined ? "" : `?weeks=${encodeURIComponent(weeks)}`}`);
+  console.log(statsLines(list).join("\n"));
+}
+
+async function log(config: Config, args: string[]) {
+  const query = new URLSearchParams();
+  for (const name of ["by", "since", "until", "limit"]) {
+    const value = takeOption(args, `--${name}`);
+    if (value !== undefined) query.set(name, value);
+  }
+  const task = takeOption(args, "--task");
+  if (task !== undefined) query.set("task", (await resolveTask(config, task)).id);
+  const { events } = await api<{ events: LoggedEvent[] }>(config, "GET", `/api/events?${query}`);
+  console.log(events.length > 0 ? events.map(eventLine).join("\n") : "当てはまる記録はありません。");
+}
+
+/** JSON をファイルに書くか、標準出力に出す。 */
+async function emit(data: unknown, out: string | undefined, what: string) {
+  const text = `${JSON.stringify(data, null, 2)}\n`;
+  if (out === undefined) {
+    process.stdout.write(text);
+    return;
+  }
+  await writeFile(out, text);
+  console.error(`${what}を ${out} に書きました。`);
+}
+
+async function exportAll(config: Config, args: string[]) {
+  const out = takeOption(args, "--out");
+  await emit(await api<unknown>(config, "GET", "/api/export"), out, "書き出し");
+}
+
+async function backup(config: Config, args: string[]) {
+  const [sub, ...rest] = args;
+  if (sub === "get") {
+    const out = takeOption(rest, "--out");
+    const [date] = rest;
+    if (!date) throw new CliError("日付を書く。例: jt backup get 2026-12-30");
+    await emit(await api<unknown>(config, "GET", `/api/backups/${encodeURIComponent(date)}`), out, `${date} のバックアップ`);
+    return;
+  }
+  if (sub === "now") {
+    const { backup: made } = await api<{ backup: { date: string; size_bytes: number } }>(config, "POST", "/api/backups");
+    console.log(`置きました: ${made.date}  ${made.size_bytes}バイト`);
+    return;
+  }
+  if (sub !== undefined && sub !== "ls") throw new CliError(`知らないコマンド: backup ${sub}\n\n${USAGE}`);
+  const { backups } = await api<{ backups: { date: string; size_bytes: number }[] }>(config, "GET", "/api/backups");
+  console.log(backups.length > 0 ? backups.map((b) => `${b.date}  ${b.size_bytes}バイト`).join("\n") : "バックアップはまだありません。");
+}
+
 /** 一覧に出る末尾6文字か、完全な id からメモを1つ決める。新しい200件から探す。 */
 async function resolveMemo(config: Config, given: string | undefined): Promise<Memo> {
   if (!given) throw new CliError("id を指定する");
@@ -509,6 +609,8 @@ async function main(argv: string[]) {
     edit,
     review,
     done,
+    date,
+    skip,
     drop,
     restore,
     project,
@@ -518,6 +620,10 @@ async function main(argv: string[]) {
     dismiss: (config, args) => resolveSuggestions(config, args, "dismiss"),
     calendar,
     memo,
+    stats,
+    log,
+    export: exportAll,
+    backup,
   };
   const run = commands[command];
   if (!run) throw new CliError(`知らないコマンド: ${command}\n\n${USAGE}`);

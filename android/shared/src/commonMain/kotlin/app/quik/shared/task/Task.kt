@@ -42,7 +42,7 @@ data class Task(
     @SerialName("source_memo_id") val sourceMemoId: String? = null,
     /** How it repeats; null when it does not. */
     val recurrence: Recurrence? = null,
-    /** The day an occurrence comes into 今やる; null for a task that is always there. */
+    /** The day it comes into 今やる: an occurrence's day, or the day the owner chose. Null when it is always there. */
     @SerialName("show_from") val showFrom: String? = null,
     /** The server's words for how it repeats, such as 「毎月19日」. */
     @SerialName("recurrence_label") val recurrenceLabel: String? = null,
@@ -70,6 +70,8 @@ data class TaskEdit(
     val hardDue: String?,
     val softTarget: String?,
     val recurrence: Recurrence? = null,
+    /** The day a task that does not repeat comes into 今やる. A repeating task takes its day from the rule. */
+    val showFrom: String? = null,
 )
 
 internal val TaskJson =

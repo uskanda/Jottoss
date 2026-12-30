@@ -39,6 +39,8 @@ export type Task = {
   project_id: string | null;
   tags: string[];
   suggested_tags: string[];
+  /** タイトルの日付の語から読んだ、期限か目安の候補。本人が付けるまで日付にはならない。 */
+  date_suggestion: { field: DateField; date: string; phrase: string } | null;
   /** 「ToDoにする」で作ったときの元のメモの id。 */
   source_memo_id: string | null;
   last_touched_at: string;
@@ -63,7 +65,7 @@ export type ReviewAction = "keep" | "someday" | "drop";
 export type ReviewItem = Task & { reviewed: boolean };
 export type WeeklyReview = { week: string; tasks: ReviewItem[]; dropped_this_week: number };
 
-export type TaskChange = Partial<Pick<Task, "title" | "memo" | "hard_due" | "soft_target" | "project_id" | "status" | "tags">> & {
+export type TaskChange = Partial<Pick<Task, "title" | "memo" | "hard_due" | "soft_target" | "show_from" | "project_id" | "status" | "tags">> & {
   recurrence?: RecurrenceInput | null;
 };
 

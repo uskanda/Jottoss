@@ -184,7 +184,7 @@ export function HomeView() {
   );
 }
 
-/** 繰り返しの、まだ今やるに出ていない回。見たいときだけ開く。早めに済ませたら、ここから完了にできる。 */
+/** まだ今やるに出ていないもの（繰り返しの先の回と、出す日を決めたタスク）。見たいときだけ開く。早めに済ませたら、ここから完了にできる。 */
 function Upcoming({ tasks, leaving, onChanged, onComplete }: {
   tasks: Task[];
   leaving: ReadonlySet<string>;
@@ -196,10 +196,10 @@ function Upcoming({ tasks, leaving, onChanged, onComplete }: {
     <div className="mt-4">
       <Button variant="ghost" className="text-muted-foreground" aria-expanded={open} onClick={() => setOpen(!open)}>
         <ChevronDown aria-hidden className={open ? "rotate-180" : undefined} />
-        これから出る繰り返し {tasks.length}件
+        これから出るもの {tasks.length}件
       </Button>
       {open && (
-        <ul aria-label="これから出る繰り返し">
+        <ul aria-label="これから出るもの">
           {tasks.map((task) => (
             <TaskRow
               key={task.id}

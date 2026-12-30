@@ -37,14 +37,17 @@ it.each(["legacy", "modern"] as const)("Claude は MCP（%s）でタスクを入
       "add_task",
       "edit_memo",
       "get_memo",
+      "get_stats",
       "get_task",
       "get_weekly_review",
+      "list_events",
       "list_memos",
       "list_projects",
       "list_tags",
       "list_tasks",
       "memo_to_task",
       "search",
+      "skip_occurrence",
       "sort_review_task",
       "suggest_tags",
       "update_task",
@@ -194,4 +197,34 @@ it("Claude は MCP で繰り返しのタスクを入れ、完了にして次の�
   const stopped = await call("update_task", { id: done.data.next.id, recurrence: null });
   expect(stopped.data.task).toMatchObject({ recurrence: null, hard_due: "2027-01-09" });
   expect((await call("add_task", { title: "だめ", recurrence: { unit: "week", interval: 2, basis: "completion", weekdays: [6] } })).isError).toBe(true);
+});
+
+it("Claude は MCP で、週ごとの統計と、自分の操作の記録を読める", async () => {
+  const jt = jottoss("2026-12-15T01:00:00Z");
+  const { call } = await connect(jt);
+  const mine = (await jt.add("本人が入れたもの")).body.task;
+  const task = (await call("add_task", { title: "Claude が入れたもの" })).data.task;
+  await call("update_task", { id: task.id.slice(-6), title: "Claude が直したもの" });
+
+  const stats = (await call("get_stats", { weeks: 1 })).data.weeks;
+  expect(stats).toHaveLength(1);
+  expect(stats[0].added).toEqual({ user: 1, claude: 1, cron: 0 });
+
+  const events = (await call("list_events", { by: "claude" })).data.events;
+  expect(events.map((e: Json) => e.kind)).toEqual(["edited", "created"]);
+  expect(events[0].changes).toEqual({ title: { from: "Claude が入れたもの", to: "Claude が直したもの" } });
+  expect((await call("list_events", { task: mine.id.slice(-6) })).data.events).toMatchObject([{ kind: "created", actor: "user" }]);
+});
+
+it("Claude は MCP で、繰り返しの回を飛ばし、元に戻せる", async () => {
+  const jt = jottoss("2026-12-01T01:00:00Z");
+  const { call } = await connect(jt);
+  const task = (await call("add_task", { title: "燃えるごみ", recurrence: { unit: "week", weekdays: [4] }, show_from: undefined })).data.task;
+
+  expect((await call("skip_occurrence", { id: task.id.slice(-6) })).data.task.soft_target).toBe("2026-12-10");
+  expect((await call("skip_occurrence", { id: task.id, undo: true })).data.task.soft_target).toBe("2026-12-03");
+  const once = (await call("add_task", { title: "年賀状を出す", show_from: "2026-12-20" })).data.task;
+  expect(once.show_from).toBe("2026-12-20");
+  expect((await call("skip_occurrence", { id: once.id })).isError).toBe(true);
+  expect((await call("update_task", { id: once.id, show_from: null })).data.task.show_from).toBeNull();
 });

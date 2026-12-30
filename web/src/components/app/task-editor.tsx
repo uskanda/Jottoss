@@ -1,19 +1,19 @@
 "use client";
 
-import { CircleSlash, StickyNote } from "lucide-react";
-import { useId, useState, type FormEvent } from "react";
+import { CircleSlash, SkipForward, StickyNote } from "lucide-react";
+import { useId, useRef, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
-import { Textarea } from "@/components/ui/textarea";
 import { api, UiError } from "@/lib/api";
 import { scheduleChange, toRepeatForm, waitingUntil } from "@/lib/recurrence";
 import { splitTags } from "@/lib/tags";
 import type { DateField, Task, TaskChange, TaskStatus } from "@/lib/types";
 import { useApp } from "./app-provider";
+import { MemoField } from "./memo-field";
 import { RepeatField } from "./repeat-field";
 import { TagField } from "./tag-field";
 
@@ -38,9 +38,14 @@ function EditorForm({ task, onSaved, onClose }: { task: Task; onSaved: () => voi
   const id = useId();
   const [title, setTitle] = useState(task.title);
   const [memo, setMemo] = useState(task.memo ?? "");
+  // 最後に保存したメモ欄。チェックの付け外しはその場で保存するので、開いたときのタスクとは変わっていく。
+  const savedMemo = useRef(task.memo);
+  const saveQueue = useRef<Promise<unknown>>(Promise.resolve());
   const [hardDue, setHardDue] = useState(task.hard_due ?? "");
   const [softTarget, setSoftTarget] = useState(task.soft_target ?? "");
   const [repeat, setRepeat] = useState(() => toRepeatForm(task));
+  // 繰り返しの出す日は規則（何日前から出すか）が決めるので、欄には繰り返さないときの日付だけを入れる。
+  const [showFrom, setShowFrom] = useState(task.recurrence ? "" : (task.show_from ?? ""));
   const [projectId, setProjectId] = useState(task.project_id ?? "");
   const [tagsText, setTagsText] = useState(task.tags.join(" "));
   const [error, setError] = useState<string | null>(null);
@@ -79,10 +84,17 @@ function EditorForm({ task, onSaved, onClose }: { task: Task; onSaved: () => voi
       memo: memo.trim() || null,
       project_id: projectId || null,
     };
+    // 送っている途中のチェックがあれば、済むのを待つ。
+    await saveQueue.current;
+    const before = { ...task, memo: savedMemo.current };
     const change: TaskChange = {
-      ...Object.fromEntries(Object.entries(next).filter(([key, value]) => value !== task[key as keyof typeof next])),
+      ...Object.fromEntries(Object.entries(next).filter(([key, value]) => value !== before[key as keyof typeof next])),
       ...schedule,
     };
+    if (repeat.kind === "none") {
+      if (showFrom && hardDue && showFrom > hardDue) return setError("今やるに出す日は、ハード期限より後にできません。");
+      if ((showFrom || null) !== (task.recurrence ? null : task.show_from)) change.show_from = showFrom || null;
+    }
     const tags = splitTags(tagsText);
     if (tags.join("\n") !== task.tags.join("\n")) change.tags = tags;
     if (Object.keys(change).length === 0) return onClose();
@@ -99,6 +111,27 @@ function EditorForm({ task, onSaved, onClose }: { task: Task; onSaved: () => voi
       if (!(e instanceof UiError)) console.error(e);
       setSaving(false);
     }
+  };
+
+  // チェックの付け外しは、「保存する」を待たずにその場で保存する。閉じても付けた印が残るようにするためである。
+  // 書きかけのメモ欄も一緒に保存する。ほかの欄の書きかけは保存しない。続けて押しても、押した順に送る。
+  const toggleCheck = (next: string) => {
+    const previous = memo;
+    setMemo(next);
+    setError(null);
+    saveQueue.current = saveQueue.current.then(async () => {
+      const text = next.trim() || null;
+      try {
+        await api.updateTask(task.id, { memo: text });
+        savedMemo.current = text;
+        onSaved();
+      } catch (e) {
+        // 付けた印を戻す。その後に書いた文字は消さない。
+        setMemo((now) => (now === next ? previous : now));
+        setError(e instanceof UiError ? e.message : "チェックを保存できませんでした。もう一度試してください。");
+        if (!(e instanceof UiError)) console.error(e);
+      }
+    });
   };
 
   // 捨てるのは取り消せる操作なので、確かめずに行い、トーストで元に戻せるようにする。
@@ -120,6 +153,29 @@ function EditorForm({ task, onSaved, onClose }: { task: Task; onSaved: () => voi
       onSaved();
     } catch (e) {
       setError(e instanceof UiError ? e.message : "捨てられませんでした。もう一度試してください。");
+      if (!(e instanceof UiError)) console.error(e);
+      setSaving(false);
+    }
+  };
+
+  // 飛ばすのも取り消せる操作なので、確かめずに行い、トーストで元に戻せるようにする。直しかけの内容は保存しない。
+  const skip = async () => {
+    setSaving(true);
+    try {
+      const { task: moved } = await api.skipTask(task.id);
+      const from = waitingUntil(moved);
+      onClose();
+      toast(from ? `この回を飛ばしました。次は ${from} から今やるに出ます` : "この回を飛ばしました", {
+        action: {
+          label: "元に戻す",
+          onClick: () => {
+            api.skipTask(task.id, true).then(onSaved, showError);
+          },
+        },
+      });
+      onSaved();
+    } catch (e) {
+      setError(e instanceof UiError ? e.message : "飛ばせませんでした。もう一度試してください。");
       if (!(e instanceof UiError)) console.error(e);
       setSaving(false);
     }
@@ -181,7 +237,7 @@ function EditorForm({ task, onSaved, onClose }: { task: Task; onSaved: () => voi
       </Field>
 
       <Field label="メモ" htmlFor={`${id}-memo`}>
-        <Textarea id={`${id}-memo`} value={memo} onChange={(e) => setMemo(e.target.value)} rows={3} />
+        <MemoField id={`${id}-memo`} value={memo} onChange={setMemo} onToggle={toggleCheck} />
       </Field>
 
       <div className="grid grid-cols-2 gap-3">
@@ -197,6 +253,22 @@ function EditorForm({ task, onSaved, onClose }: { task: Task; onSaved: () => voi
       </div>
 
       <RepeatField value={repeat} onChange={setRepeat} onFieldChange={changeField} />
+
+      {repeat.kind === "none" && (
+        <Field label="今やるに出す日" htmlFor={`${id}-show`}>
+          <Input
+            id={`${id}-show`}
+            type="date"
+            value={showFrom}
+            max={hardDue || undefined}
+            onChange={(e) => setShowFrom(e.target.value)}
+            aria-describedby={`${id}-show-help`}
+          />
+          <p id={`${id}-show-help`} className="text-sm text-muted-foreground">
+            決めると、その日まで今やるに出ません。空なら、いつも出ます。
+          </p>
+        </Field>
+      )}
 
       <Field label="プロジェクト" htmlFor={`${id}-project`}>
         <NativeSelect id={`${id}-project`} value={projectId} onChange={(e) => setProjectId(e.target.value)}>
@@ -219,6 +291,12 @@ function EditorForm({ task, onSaved, onClose }: { task: Task; onSaved: () => voi
 
       <DialogFooter className="gap-2">
         <div className="flex flex-wrap gap-2 sm:mr-auto">
+          {task.recurrence && DROPPABLE.includes(task.status) && (
+            <Button type="button" variant="ghost" className="text-muted-foreground" disabled={saving} onClick={skip}>
+              <SkipForward aria-hidden />
+              この回を飛ばす
+            </Button>
+          )}
           {DROPPABLE.includes(task.status) && (
             <Button type="button" variant="ghost" className="text-muted-foreground" disabled={saving} onClick={drop}>
               <CircleSlash aria-hidden />

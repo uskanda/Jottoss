@@ -116,7 +116,7 @@ export function scheduleChange(
 
 const sorted = (days: number[]) => [...days].sort((a, b) => a - b);
 
-/** まだ今やるに出ていない繰り返しの回なら、出る日を返す。 */
+/** まだ今やるに出ていないタスクなら、出る日を返す。 */
 export function waitingUntil(task: Pick<Task, "status" | "show_from">, now = today()): string | null {
   return task.status === "active" && task.show_from && task.show_from > now ? task.show_from : null;
 }

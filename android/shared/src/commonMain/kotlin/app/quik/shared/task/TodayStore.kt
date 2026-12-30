@@ -3,6 +3,7 @@ package app.quik.shared.task
 import app.quik.shared.data.FlushOutcome
 import app.quik.shared.data.Replicator
 import app.quik.shared.data.taskId
+import app.quik.shared.data.toEntity
 import app.quik.shared.data.toTask
 import app.quik.shared.db.MetaKey
 import app.quik.shared.db.OutboxKind
@@ -131,6 +132,9 @@ class TodayStore(
         val emptied = rule != null && edit.hardDue == null && edit.softTarget == null
         // An earlier change still waiting here may make the server fill in a date, so the end of a repeat says both dates.
         val ended = rule == null && task.recurrence != null
+        // The day of an occurrence is the server's; only a task that does not repeat has one the owner chose.
+        val shownBefore = task.showFrom.takeIf { task.recurrence == null }
+        val shown = edit.showFrom?.takeIf { rule == null && (edit.hardDue == null || it <= edit.hardDue) }
         val fields =
             buildJsonObject {
                 put("title", edit.title)
@@ -140,6 +144,7 @@ class TodayStore(
                 if (emptied || rule != before.rule()) {
                     put("recurrence", rule?.let { TaskJson.encodeToJsonElement(Recurrence.serializer(), it) } ?: JsonNull)
                 }
+                if (rule == null && shown != shownBefore) put("show_from", shown)
             }
         patch(task.id, fields) {
             it.copy(
@@ -149,7 +154,8 @@ class TodayStore(
                 softTarget = edit.softTarget,
                 recurrence = rule?.let { r -> TaskJson.encodeToString(Recurrence.serializer(), r) },
                 recurrenceLabel = rule?.label(),
-                showFrom = it.showFrom.takeIf { rule != null },
+                // A repeat keeps its day until the server says the next one; a repeat that ended shows right away.
+                showFrom = if (rule != null) it.showFrom else shown,
             )
         }
     }
@@ -189,6 +195,27 @@ class TodayStore(
         val moved = server.taskToMemo(id)
         db.taskDao().delete(id)
         replicator.applyServerMemo(moved.memo)
+        return moved
+    }
+
+    /**
+     * Moves a repeating task to its next occurrence without completing it, or with [undo] takes that back. The server
+     * works out the next day, so it needs the server: the changes waiting go first. Every failure is an [ApiException].
+     */
+    suspend fun skip(
+        id: String,
+        undo: Boolean = false,
+    ): Task {
+        val server = api() ?: throw ApiException(ApiFailure.NOT_CONFIGURED, "サーバーを設定していません。")
+        val flushed = replicator.flush()
+        if (flushed is FlushOutcome.Stopped) throw flushed.cause
+        if (db.outboxDao().countFor(id) > 0) {
+            throw ApiException(ApiFailure.REFUSED, "このToDoには送れなかった変更があります。設定の「送れなかった変更」を先に片付けてください。")
+        }
+        val moved = server.skipTask(id, undo)
+        db.taskDao().upsert(moved.toEntity())
+        // A list read before the skip may still be written over this copy, so the list is read once more.
+        refreshLater()
         return moved
     }
 

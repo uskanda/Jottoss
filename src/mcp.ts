@@ -19,7 +19,11 @@ const INSTRUCTIONS = `Jottoss は、続けることを最優先にした本人�
 - 7日間触らなかったタスクは、毎日の処理で自動的に「寝かせ」（dormant）になる。寝かせにする操作は無い。
 - 週次レビューでは、寝かせ・いつかのタスクを「続ける」「いつか」「捨てる」に仕分ける。捨てることは成功として扱う。
 - 繰り返しは recurrence で指定する。完了にすると次の回のタスクができ、応答の next に入る。次の回は、その日が来るまで今やるに出ない（list_tasks の upcoming で見られる）。
-- 繰り返しのタスクを捨てると、繰り返しも終わる。
+- 繰り返しのタスクを捨てると、繰り返しも終わる。やらなかった回は、完了にせず skip_occurrence で飛ばす。
+- 日付は YYYY-MM-DD のほか、「明日」「金曜」「来週金曜」「12/31」「月末」のような語でも渡せる。サーバーが今日を基準に読むので、自分で日付を計算しない。
+- タイトルに日付の語があると、タスクの date_suggestion に候補（field と date）が入る。候補は確定ではない。付けるか消すかは本人がアプリで決める。本人が日付を言ったときは、hard_due か soft_target に直接入れる。
+- 繰り返さないタスクにも、今やるに出す日（show_from）を付けられる。その日までは今やるに出ず、寝かせの7日もその日から数える。
+- タスクの memo 欄の、行の頭が「- [ ]」（済みは「- [x]」）の行は、本人のアプリでチェックできる項目になる。手順や持ち物は、この書き方で memo に入れる。
 - タグは suggest_tags で提案できる。承認と却下は本人がアプリで行う。
 - タスクの id は、完全な id か末尾6文字で指定できる。プロジェクトは名前か、1つに決まる名前の一部で指定できる。
 
@@ -34,6 +38,11 @@ const INSTRUCTIONS = `Jottoss は、続けることを最優先にした本人�
 class ToolError extends Error {}
 
 const DATE = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe("YYYY-MM-DD（日本時間）");
+/** タスクの日付。サーバーが日付の語も読むので、相対的な日付は語のまま渡せる。 */
+const TASK_DATE = z
+  .string()
+  .min(1)
+  .describe("YYYY-MM-DD（日本時間）。本人が「明日」「来週金曜」「12/31」「月末」のように言ったときは、計算せずにその語のまま渡す");
 const RECURRENCE = z
   .object({
     unit: z.enum(["day", "week", "month", "year"]),
@@ -155,14 +164,14 @@ export function mcpServer(api: CallApi): McpServer {
     {
       title: "タスクの一覧",
       description:
-        "タスクを一覧する。何も指定しなければ今やるもの（active）だけを返す。繰り返しの、まだ日付が来ていない回は含まず、upcoming_count に件数だけを返す。query・project・tag・suggested のどれかを指定すると、状態に関係なく探す。",
+        "タスクを一覧する。何も指定しなければ今やるもの（active）だけを返す。出す日がまだ来ていないもの（繰り返しの先の回と、show_from を付けたタスク）は含まず、upcoming_count に件数だけを返す。query・project・tag・suggested のどれかを指定すると、状態に関係なく探す。",
       inputSchema: z.object({
         status: z.enum([...TASK_STATUSES, "all"]).optional().describe("状態で絞る。all は全状態"),
         query: z.string().optional().describe("タイトルに含まれる語"),
         project: z.string().optional().describe("プロジェクトの名前。none は未分類"),
         tag: z.string().optional().describe("タグの名前"),
         suggested: z.boolean().optional().describe("true なら承認待ちのタグの提案があるものだけ"),
-        upcoming: z.boolean().optional().describe("true なら、まだ今やるに出ていない繰り返しの回だけを、出る日の順に返す"),
+        upcoming: z.boolean().optional().describe("true なら、まだ今やるに出ていないものだけを、出る日の順に返す"),
       }),
       annotations: readOnly,
     },
@@ -198,8 +207,9 @@ export function mcpServer(api: CallApi): McpServer {
       inputSchema: z.object({
         title: z.string().min(1),
         memo: z.string().optional(),
-        hard_due: DATE.optional().describe("本当の締切。YYYY-MM-DD"),
-        soft_target: DATE.optional().describe("目安の日。YYYY-MM-DD"),
+        hard_due: TASK_DATE.optional().describe("本当の締切。YYYY-MM-DD か、明日・来週金曜・12/31・月末 のような語（語は計算せずにそのまま渡す）"),
+        soft_target: TASK_DATE.optional().describe("目安の日。YYYY-MM-DD か、日付の語"),
+        show_from: TASK_DATE.optional().describe("今やるに出す日。その日までは今やるに出ない。hard_due より後にはできない。繰り返しには使えない（recurrence.lead_days で決める）"),
         project: z.string().optional().describe("プロジェクトの名前"),
         tags: z.array(z.string()).optional().describe("タグの名前。本人が言ったときだけ付ける"),
         recurrence: RECURRENCE.optional(),
@@ -223,8 +233,9 @@ export function mcpServer(api: CallApi): McpServer {
         id: TASK_ID,
         title: z.string().min(1).optional(),
         memo: z.string().nullable().optional(),
-        hard_due: DATE.nullable().optional(),
-        soft_target: DATE.nullable().optional(),
+        hard_due: TASK_DATE.nullable().optional(),
+        soft_target: TASK_DATE.nullable().optional(),
+        show_from: TASK_DATE.nullable().optional().describe("今やるに出す日。null でいつも出す。繰り返しのタスクには使えない"),
         project: z.string().nullable().optional().describe("プロジェクトの名前。null で未分類にする"),
         tags: z.array(z.string()).optional(),
         recurrence: RECURRENCE.nullable().optional().describe("繰り返しの規則。null で繰り返しをやめる"),
@@ -238,6 +249,58 @@ export function mcpServer(api: CallApi): McpServer {
       if (project !== undefined) change.project_id = await projectId(project);
       const { task, next } = await request("PATCH", `/api/tasks/${await taskId(id)}`, change);
       return { ...(await presentOne(task)), next: next && (await presentOne(next)).task };
+    }),
+  );
+
+  server.registerTool(
+    "skip_occurrence",
+    {
+      title: "繰り返しのこの回を飛ばす",
+      description:
+        "繰り返しのタスクの、この回を飛ばす。完了の記録は作らず、同じタスクの日付を次の回へ進める。やらなかった回を完了にしないために使う。undo を true にすると、直前に飛ばしたのを元に戻す（飛ばした後に日付を変えていると戻せない）。最後の回は飛ばせない。",
+      inputSchema: z.object({ id: TASK_ID, undo: z.boolean().optional().describe("true なら、直前に飛ばしたのを戻す") }),
+      annotations: writes,
+    },
+    tool(async ({ id, undo }: { id: string; undo?: boolean }) =>
+      presentOne((await request("POST", `/api/tasks/${await taskId(id)}/skip`, undo ? { undo: true } : {})).task),
+    ),
+  );
+
+  server.registerTool(
+    "get_stats",
+    {
+      title: "週ごとの統計",
+      description:
+        "週ごと（日本時間の月曜始まり）の件数を、新しい週から返す。added は投入、done は完了、dropped は捨てた、dormant は寝かせに落ちた、revived は寝かせから今やるに戻した件数。それぞれ行為者（user は本人、claude は Claude、cron は毎日の処理）で分かれる。取り消した完了と、繰り返しで自動にできた次の回は数えない。",
+      inputSchema: z.object({ weeks: z.number().int().min(1).max(52).optional().describe("今週から数えた週の数。既定は8") }),
+      annotations: readOnly,
+    },
+    tool(async ({ weeks }: { weeks?: number }) => request("GET", `/api/stats${weeks ? `?weeks=${weeks}` : ""}`)),
+  );
+
+  server.registerTool(
+    "list_events",
+    {
+      title: "操作の記録",
+      description:
+        "タスクへの操作の記録を新しい順に返す。kind は created（投入）・edited（編集）・status_changed（状態の変更）・presented（週次レビューに出した）。edited の changes に、変えた項目と前後の値が入る（記録を始める前の編集は null）。Claude 自身の操作を見直すときは by を claude にする。",
+      inputSchema: z.object({
+        by: z.enum(["user", "claude", "cron"]).optional().describe("行為者で絞る"),
+        since: DATE.optional().describe("この日以降（その日を含む）"),
+        until: DATE.optional().describe("この日まで（その日を含む）"),
+        task: TASK_ID.optional(),
+        limit: z.number().int().min(1).max(500).optional().describe("返す件数。既定は50"),
+      }),
+      annotations: readOnly,
+    },
+    tool(async (args: { by?: string; since?: string; until?: string; task?: string; limit?: number }) => {
+      const query = new URLSearchParams();
+      if (args.by) query.set("by", args.by);
+      if (args.since) query.set("since", args.since);
+      if (args.until) query.set("until", args.until);
+      if (args.task) query.set("task", await taskId(args.task));
+      if (args.limit) query.set("limit", String(args.limit));
+      return request("GET", `/api/events?${query}`);
     }),
   );
 
