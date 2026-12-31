@@ -26,7 +26,12 @@ protected: none
 - 入口は `make verify`。型検査、ESLint、PWAの書き出し、テスト、Androidの検査、変更の確認を順に動かす。
 - Androidの検査は、`android/` を変えたときだけ動く。JDK 17とAndroid SDKが要り、SDKの無い環境では飛ばす。飛ばすと `android-check:` で始まる1行を出す。
   SDKが無くて飛ばしたまま `android/` を変えたときは、Androidを検査していないことをPRに書く。
-- MacのClaude Codeのsandboxの中では、Kotlin/Nativeが `~/.konan` に書けず、Androidの検査が落ちる。`android/` を変えたときは、sandboxの外で `make verify` を動かす。
+- `make verify` は、`android/` を変えたときも、MacのClaude Codeのsandboxの中で動かす。
+  `KONAN_DATA_DIR` が要る。Kotlin/Nativeの部品の置き場で、`uskn-harness` の端末の設定が渡す。無い端末では `~/.konan` に書けずに落ちるので、sandboxの外で動かす。
+- `android/` の依存やSDKの版を変えると、まだ手元に無い物の取得で、sandboxの中の検査が止まることがある。
+  - `https://download.jetbrains.com/` のURLを出して止まったとき：そのファイルを、同じ名前で `$KONAN_DATA_DIR/dependencies/cache/` に `curl -fL -o` で置き、動かし直す。別の部品で止まったら繰り返す。
+  - ほかの取得（Gradleのプラグインとライブラリ、RobolectricのJAR、Android SDK）で止まったとき：`make verify` をsandboxの外で1回動かして取る。
+    外で動かせないときは、所有者に端末で動かしてもらう。取った後は、sandboxの中で動く。
 - 新しい振る舞いは、先にテストを書き、失敗するテストだけをコミットしてから実装する。
   テストの無い変更には、コミットに `Test-Exempt: <種類>: <理由>` の行を書く。種類は `refactor`、`config`、`generated`、`ui-visual`、`removal`、`spike` である。
 - 変更の確認（`check-change`）は、今は報告だけである。指摘が出たら、`fix:` の行のとおりに直すか、直さない理由をPRに書く。
