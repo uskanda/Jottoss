@@ -92,7 +92,8 @@ make web-dev  # 画面を直しながら見る。make dev を動かしたまま�
 ```
 
 `make dev` の後、`http://localhost:8787` で PWA と API が開く。
-`make verify` は、型検査・ESLint・PWA の書き出し・テストの順に動く。
+`make verify` は、型検査・ESLint・PWA の書き出し・テスト・Android の検査・変更の確認の順に動く。
+Android の検査は、`ANDROID_HOME` が無い環境では飛ばす。変更の確認の設定は `harness.conf` にある。作業の決まりは [AGENTS.md](AGENTS.md) にある。
 寝かせ処理は、別の端末から `curl "http://localhost:8787/__scheduled?cron=0+18+*+*+*"` で動かせる。
 週次レビューの通知は `cron=0+11+*+*+SUN` で動く。
 
