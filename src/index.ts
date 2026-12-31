@@ -1,6 +1,7 @@
 import { createApp } from "./app";
 import type { Calendar } from "./calendar";
 import { DAILY_CRON, runDaily } from "./daily";
+import { BACKUP_CRON, runBackup } from "./export";
 import { runWeeklyPush } from "./notify";
 import { webPusher } from "./webpush";
 import { googleCalendar, googleConfig } from "./google";
@@ -37,8 +38,9 @@ export default {
   fetch: app.fetch,
   async scheduled(controller, env, ctx) {
     const now = new Date(controller.scheduledTime);
-    // Cron は3つある（wrangler.toml）。毎日の処理、転送、週次レビューの通知。
+    // Cron は4つある（wrangler.toml）。毎日の処理、バックアップ、転送、週次レビューの通知。
     if (controller.cron === DAILY_CRON) ctx.waitUntil(runDaily(env, now, calendarFor(env)));
+    else if (controller.cron === BACKUP_CRON) ctx.waitUntil(runBackup(env.DB, env.FILES, now));
     else if (controller.cron === FORWARD_CRON) ctx.waitUntil(runForwarding({ db: env.DB, files: env.FILES }, forwarderFromEnv(env), now.getTime()));
     else ctx.waitUntil(runWeeklyPush(env, now, pusherFor(env)));
   },

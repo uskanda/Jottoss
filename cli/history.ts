@@ -15,6 +15,15 @@ type Counter = (typeof COUNTERS)[number][0];
 
 export type WeekStats = { week: string; start: string } & Record<Counter, Record<Actor, number>>;
 
+export type BackupStatus = { latest: string | null; stale: boolean };
+
+/** バックアップが止まっているときの知らせ。止まっていなければ何も出さない。 */
+export function backupWarning(backup: BackupStatus | undefined): string[] {
+  if (!backup?.stale) return [];
+  const since = backup.latest ? `最新は ${backup.latest} です` : "まだ1つもありません";
+  return ["", `注意: 毎日のバックアップが止まっています（${since}）。jt backup now で今すぐ置けます。`];
+}
+
 /** 週ごとに、合計の行と、件数のある行為者の行を出す。 */
 export function statsLines(weeks: WeekStats[]): string[] {
   return weeks.flatMap((week) => {

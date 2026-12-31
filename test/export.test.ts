@@ -1,5 +1,6 @@
 import { env } from "cloudflare:workers";
 import { expect, it } from "vitest";
+import { BACKUP_CRON } from "../src/export";
 import { jottoss, runCron } from "./helpers";
 
 // 書き出しとバックアップ。決まりは plans/export-backup/decisions.md にある。
@@ -30,12 +31,12 @@ it("書き出しは、タスク・出来事・プロジェクト・タグ・メ�
   expect(tables.push_subscription).toBeUndefined();
 });
 
-it("毎日の処理は、その日の書き出しを R2 に置く。同じ日に2回動かしても1つである", async () => {
+it("バックアップの Cron は、その日の書き出しを R2 に置く。同じ日に2回動かしても1つである", async () => {
   const jt = jottoss(START);
   await jt.add("バックアップに入るタスク");
 
-  await runCron("2026-12-01T18:00:00Z"); // 東京 12-02 03:00
-  await runCron("2026-12-01T19:00:00Z");
+  await runCron("2026-12-01T17:30:00Z", BACKUP_CRON); // 東京 12-02 02:30
+  await runCron("2026-12-01T19:00:00Z", BACKUP_CRON);
 
   const list = await jt.call("GET", "/api/backups");
   expect(list.body.backups).toMatchObject([{ date: "2026-12-02" }]);
@@ -52,9 +53,9 @@ it("バックアップは新しい30個を残し、古いものを消す。添�
   await env.FILES.put("backups/other.txt", "別のファイル");
 
   for (let day = 1; day <= 31; day++) {
-    await runCron(`2026-12-${String(day).padStart(2, "0")}T18:00:00Z`);
+    await runCron(`2026-12-${String(day).padStart(2, "0")}T17:30:00Z`, BACKUP_CRON);
   }
-  await runCron("2027-01-01T18:00:00Z"); // 東京 01-02
+  await runCron("2027-01-01T17:30:00Z", BACKUP_CRON); // 東京 01-02
 
   const dates = (await jt.call("GET", "/api/backups")).body.backups.map((b: { date: string }) => b.date);
   expect(dates).toHaveLength(30);
@@ -70,4 +71,30 @@ it("POST /api/backups は、今すぐ1つ置く", async () => {
   expect(made.status).toBe(201);
   expect(made.body.backup.date).toBe("2026-12-01");
   expect((await jt.call("GET", "/api/backups")).body.backups).toHaveLength(1);
+});
+
+it("毎日の処理は、バックアップを置かない。別の Cron に分けてある", async () => {
+  const jt = jottoss(START);
+  await runCron("2026-12-01T18:00:00Z");
+  expect((await jt.call("GET", "/api/backups")).body.backups).toEqual([]);
+});
+
+it("統計とレビューは、バックアップが2日以上前のものしか無いと、止まっていると知らせる", async () => {
+  const jt = jottoss(START);
+  const status = async () => {
+    const stats = (await jt.call("GET", "/api/stats")).body.backup;
+    expect((await jt.call("GET", "/api/review")).body.backup).toEqual(stats);
+    return stats;
+  };
+  expect(await status()).toEqual({ latest: null, stale: true });
+
+  await runCron("2026-11-30T17:30:00Z", BACKUP_CRON); // 東京 12-01
+  expect(await status()).toEqual({ latest: "2026-12-01", stale: false });
+
+  // 次の日の回が動く前は、前の日のものが最新でよい。
+  jt.setNow("2026-12-01T16:00:00Z"); // 東京 12-02 01:00
+  expect(await status()).toEqual({ latest: "2026-12-01", stale: false });
+
+  jt.setNow("2026-12-03T01:00:00Z"); // 東京 12-03 10:00。12-02 と 12-03 の回が動いていない
+  expect(await status()).toEqual({ latest: "2026-12-01", stale: true });
 });

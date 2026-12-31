@@ -39,7 +39,7 @@ Jottossは、続けることを最優先にした個人用のToDoアプリであ
 | Claude 用の MCP サーバー（`/mcp`） | 本番で動いている |
 | 週次レビューのプッシュ通知（日曜20時、見直すものがある週だけ） | 本番に出し、鍵（`VAPID_KEY`）を置いた。通知を受け取る端末は、まだ登録していない |
 | 繰り返しタスク（毎日・曜日・平日・毎月・毎年・一定の間隔。API・CLI・MCP・PWA・Android。[決定](plans/recurring-tasks/decisions.md)） | 本番に出した。Android の実機には、まだ入れていない |
-| 全部の書き出し（JSON）と、R2 への毎日のバックアップ（新しい30日分。[決定](plans/export-backup/decisions.md)） | 本番で動いている。毎日のバックアップは、2026-12-31 の初回が R2 にできた |
+| 全部の書き出し（JSON）と、R2 への毎日のバックアップ（新しい30日分。[決定](plans/export-backup/decisions.md)） | 本番で動いている。毎日のバックアップは、2026-12-31 の初回が R2 にできた。バックアップだけの Cron に分ける変更と、止まったときの知らせは、本番にまだ出していない |
 | 週ごとの統計と操作記録（`jt stats`、`jt log`、MCP。編集は変えた項目と前後の値も残す。[決定](plans/stats-log/decisions.md)） | 本番に出した |
 | 単発タスクの「今やるに出す日」、繰り返しの「この回を飛ばす」、タイトルの日付の語からの期限の候補（[決定](plans/dates/decisions.md)） | 本番に出した。Android は、出す日の欄と飛ばすボタンを持ち、候補の表示は持たない。Android の実機には、まだ入れていない |
 | メモ欄のチェックリスト（`- [ ]` の行をチェックでき、画面の操作でも作れる。PWA だけ。[決定](plans/memo-checklist/decisions.md)） | 本番に出した |
@@ -200,7 +200,7 @@ aiminiでは、mac-serverの`deploy`がこの項目から`~/.config/jottoss/env`
 | `jt memo [--archive\|--all]` | メモの一覧。既定は Inbox |
 | `jt memo add <本文>`、`jt memo find <語>` | メモを書く・アーカイブも含めて探す |
 | `jt memo task <id> [--title 文]` | メモからタスクを作る。メモは残り、同じメモからは1つだけ |
-| `jt stats [--weeks 数]` | 週ごとの件数（投入・完了・捨てた・寝かせへ・寝かせから）。本人のほかの行為者がいる週は内訳も出す |
+| `jt stats [--weeks 数]` | 週ごとの件数（投入・完了・捨てた・寝かせへ・寝かせから）。本人のほかの行為者がいる週は内訳も出す。毎日のバックアップが止まっていれば、最後に知らせる |
 | `jt log [--by user\|claude\|cron] [--since 日付] [--until 日付] [--task id] [--limit 数]` | 操作の記録を新しい順に出す。編集は、変えた項目と前後の値も出す |
 | `jt export [--out ファイル]` | 全部を JSON で書き出す。添付とメディアの実体は入らない |
 | `jt backup`、`jt backup get <日付> [--out ファイル]`、`jt backup now` | R2 のバックアップの一覧・取り出し・今すぐ置く |

@@ -43,6 +43,12 @@ export async function exportAll(db: D1Database, now: Date): Promise<Export> {
   return { format: "jottoss-export", version: 1, exported_at: now.toISOString(), tables };
 }
 
+/**
+ * バックアップを動かす Cron。毎日 02:30 (Asia/Tokyo)。wrangler.toml の triggers と同じ文字列にする。
+ * 毎日の処理（03:00）とは別の回にする。無料プランの CPU 時間の上限で止められても、寝かせ処理を巻き込まない。
+ */
+export const BACKUP_CRON = "30 17 * * *";
+
 const BACKUP_PREFIX = "backups/";
 /** 残す世代の数。毎日1つなので、30日分になる。 */
 export const BACKUP_KEEP = 30;
@@ -84,3 +90,19 @@ export async function listBackups(files: R2Bucket): Promise<Backup[]> {
 export async function readBackup(files: R2Bucket, date: string): Promise<ReadableStream | null> {
   return (await files.get(backupKey(date)))?.body ?? null;
 }
+
+export type BackupStatus = { latest: string | null; stale: boolean };
+
+/**
+ * いちばん新しいバックアップの日付と、それが古いかどうか。
+ * 2日以上前のものしか無ければ古いとする。前の日のものは、その日の回がまだ動いていないだけなので古いとしない。
+ */
+export async function backupStatus(files: R2Bucket, now: Date): Promise<BackupStatus> {
+  const latest = (await listBackups(files))[0]?.date ?? null;
+  const limit = tokyoDate(new Date(now.getTime() - 2 * 24 * 60 * 60 * 1000));
+  return { latest, stale: latest === null || latest <= limit };
+}
+
+/** 統計やレビューの応答に添える分。R2 を読めなくても、元の応答は返せるように、そのときは付けない。 */
+export const backupNotice = (files: R2Bucket, now: Date): Promise<BackupStatus | undefined> =>
+  backupStatus(files, now).catch(() => undefined);

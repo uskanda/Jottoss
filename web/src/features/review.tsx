@@ -45,6 +45,11 @@ export function ReviewView() {
         </p>
         <p className="text-sm text-muted-foreground">捨てるのは、やらないと決められたということです。</p>
       </div>
+      {review?.backup?.stale && (
+        <p role="status" className="my-3 rounded-xl border border-destructive/40 px-4 py-3 text-sm">
+          毎日のバックアップが止まっています（{review.backup.latest ? `最新は ${review.backup.latest}` : "まだ1つもありません"}）。
+        </p>
+      )}
       <StatusText>
         {!review ? "読み込み中…" : review.tasks.length ? "1件ずつ、続ける・いつか・捨てるを選んでください。" : "今週見直すものはありません。"}
       </StatusText>

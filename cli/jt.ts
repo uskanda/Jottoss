@@ -3,7 +3,7 @@
 import { writeFile } from "node:fs/promises";
 import { createInterface } from "node:readline/promises";
 import { type Config, ConfigError, loadConfig, nodeDeps } from "./config.ts";
-import { eventLine, statsLines, type LoggedEvent, type WeekStats } from "./history.ts";
+import { backupWarning, eventLine, statsLines, type BackupStatus, type LoggedEvent, type WeekStats } from "./history.ts";
 import { parseRepeat } from "./repeat.ts";
 
 type Task = {
@@ -69,7 +69,7 @@ const USAGE = `使い方:
   jt log [--by user|claude|cron] [--since 日付] [--until 日付] [--task id] [--limit 数]
                        操作の記録を新しい順に出す（既定は50件）。編集は、変えた項目と前後の値も出す
   jt export [--out ファイル]     全部を JSON で書き出す（省くと標準出力。添付とメディアの実体は入らない）
-  jt backup            毎日の処理がクラウド（R2）に置いたバックアップの一覧（新しい30日分）
+  jt backup            クラウド（R2）に毎日置くバックアップの一覧（新しい30日分）
   jt backup get <日付> [--out ファイル]   その日のバックアップを取り出す
   jt backup now        今すぐ1つ置く（その日のものを置き換える）
 
@@ -534,8 +534,8 @@ async function memo(config: Config, args: string[]) {
 
 async function stats(config: Config, args: string[]) {
   const weeks = takeOption(args, "--weeks");
-  const { weeks: list } = await api<{ weeks: WeekStats[] }>(config, "GET", `/api/stats${weeks === undefined ? "" : `?weeks=${encodeURIComponent(weeks)}`}`);
-  console.log(statsLines(list).join("\n"));
+  const { weeks: list, backup } = await api<{ weeks: WeekStats[]; backup?: BackupStatus }>(config, "GET", `/api/stats${weeks === undefined ? "" : `?weeks=${encodeURIComponent(weeks)}`}`);
+  console.log([...statsLines(list), ...backupWarning(backup)].join("\n"));
 }
 
 async function log(config: Config, args: string[]) {
