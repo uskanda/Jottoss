@@ -20,7 +20,7 @@ import { forwarderFromEnv, runForwarding, type Forwarder } from "./forwarding";
 import { createWebMemo, editWebMemo, getMemo, listMemos } from "./memos";
 import { newId } from "./domain/id";
 import { isActor, listEvents, MAX_EVENTS, MAX_WEEKS, weeklyStats, type EventFilter } from "./history";
-import { exportAll, listBackups, readBackup, runBackup } from "./export";
+import { backupNotice, exportAll, listBackups, readBackup, runBackup } from "./export";
 import { fxTwitter, type PostSource } from "./xpost";
 import { vapidPublicKey } from "./webpush";
 import {
@@ -256,7 +256,14 @@ export function createApp(deps: Deps) {
   // 今週見直すものがあるか。GET /api/review と違い、対象を選ばない。端末の「今やる」が帯を出すかを決めるのに使う。
   app.get("/api/review/pending", async (c) => c.json({ pending: await reviewPending(c.env.DB, deps.now()) }));
 
-  app.get("/api/review", async (c) => c.json(await weeklyReview(c.env.DB, deps.now(), deps.random, operator(c))));
+  // バックアップが止まっていれば、レビューの画面で知らせる。本人が週に1度は開く画面なので、ここに載せる。
+  app.get("/api/review", async (c) => {
+    const [review, backup] = await Promise.all([
+      weeklyReview(c.env.DB, deps.now(), deps.random, operator(c)),
+      backupNotice(c.env.FILES, deps.now()),
+    ]);
+    return c.json({ ...review, backup });
+  });
 
   app.post("/api/review/:id", async (c) => {
     const { action } = await readJson(c.req.raw);
@@ -377,7 +384,8 @@ export function createApp(deps: Deps) {
   app.get("/api/stats", async (c) => {
     const weeks = Number(c.req.query("weeks") ?? "8");
     if (!Number.isInteger(weeks) || weeks < 1 || weeks > MAX_WEEKS) return c.json({ error: `weeks は1から${MAX_WEEKS}の整数にする` }, 400);
-    return c.json({ weeks: await weeklyStats(c.env.DB, deps.now(), weeks) });
+    const [list, backup] = await Promise.all([weeklyStats(c.env.DB, deps.now(), weeks), backupNotice(c.env.FILES, deps.now())]);
+    return c.json({ weeks: list, backup });
   });
 
   // 操作の記録。行為者・期間・タスクで絞り、新しい順に返す。

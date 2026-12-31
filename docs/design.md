@@ -287,7 +287,7 @@ Service Token を通すポリシーは、アクションを Service Auth にす�
 | GET | `/api/stats?weeks=8` | 週ごとの投入・完了・捨てた・寝かせに落ちた・寝かせから戻した件数。行為者で分ける（[決定](../plans/stats-log/decisions.md)） |
 | GET | `/api/events` | 操作の記録。`by`・`since`・`until`・`task`・`limit` で絞る。編集は `changes` に前後の値が入る |
 | GET | `/api/export` | 全部の書き出し（JSON。[決定](../plans/export-backup/decisions.md)） |
-| GET・POST | `/api/backups`、GET `/api/backups/{date}` | R2 のバックアップの一覧、今すぐ置く、その日の中身 |
+| GET・POST | `/api/backups`、GET `/api/backups/{date}` | R2 のバックアップの一覧、今すぐ置く、その日の中身。毎日 02:30 の Cron が1つ置く。止まっていれば `/api/stats` と `/api/review` の `backup.stale` が真になる |
 | GET | `/api/review` | 今週のレビュー対象3〜5件 |
 | POST | `/api/review/{id}` | keep / someday / drop の仕分け |
 | GET | `/api/push/key` | 通知の購読に使う公開鍵。鍵を設定していなければ 503 |

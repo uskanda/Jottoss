@@ -63,7 +63,8 @@ export type TagCount = { name: string; count: number };
 
 export type ReviewAction = "keep" | "someday" | "drop";
 export type ReviewItem = Task & { reviewed: boolean };
-export type WeeklyReview = { week: string; tasks: ReviewItem[]; dropped_this_week: number };
+export type BackupStatus = { latest: string | null; stale: boolean };
+export type WeeklyReview = { week: string; tasks: ReviewItem[]; dropped_this_week: number; backup?: BackupStatus };
 
 export type TaskChange = Partial<Pick<Task, "title" | "memo" | "hard_due" | "soft_target" | "show_from" | "project_id" | "status" | "tags">> & {
   recurrence?: RecurrenceInput | null;

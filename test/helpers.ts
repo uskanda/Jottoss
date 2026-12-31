@@ -90,8 +90,8 @@ export function jottoss(
 }
 
 // Cron Trigger と同じ入口（Worker の scheduled ハンドラ）を、指定した時刻で動かす。
-export async function runCron(iso: string) {
-  const controller = createScheduledController({ scheduledTime: new Date(iso), cron: "0 18 * * *" });
+export async function runCron(iso: string, cron = "0 18 * * *") {
+  const controller = createScheduledController({ scheduledTime: new Date(iso), cron });
   const ctx = createExecutionContext();
   await worker.scheduled!(controller, env, ctx);
   await waitOnExecutionContext(ctx);
