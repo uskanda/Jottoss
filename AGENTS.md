@@ -26,6 +26,7 @@ protected: none
 - 入口は `make verify`。型検査、ESLint、PWAの書き出し、テスト、Androidの検査、変更の確認を順に動かす。
 - Androidの検査は、`android/` を変えたときだけ動く。JDK 17とAndroid SDKが要り、SDKの無い環境では飛ばす。飛ばすと `android-check:` で始まる1行を出す。
   SDKが無くて飛ばしたまま `android/` を変えたときは、Androidを検査していないことをPRに書く。
+- MacのClaude Codeのsandboxの中では、Kotlin/Nativeが `~/.konan` に書けず、Androidの検査が落ちる。`android/` を変えたときは、sandboxの外で `make verify` を動かす。
 - 新しい振る舞いは、先にテストを書き、失敗するテストだけをコミットしてから実装する。
   テストの無い変更には、コミットに `Test-Exempt: <種類>: <理由>` の行を書く。種類は `refactor`、`config`、`generated`、`ui-visual`、`removal`、`spike` である。
 - 変更の確認（`check-change`）は、今は報告だけである。指摘が出たら、`fix:` の行のとおりに直すか、直さない理由をPRに書く。
