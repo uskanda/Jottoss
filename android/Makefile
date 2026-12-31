@@ -1,5 +1,5 @@
-# Verify convention for the Android app: `make verify` in this directory. The root `make verify` runs `check` too,
-# and skips it where there is no Android SDK.
+# Verify convention for the Android app: `make verify` in this directory. The root `make verify` runs `check`
+# when this directory changed and there is an Android SDK.
 GRADLE ?= ./gradlew
 TEXTLINT_CONFIG ?= $(HOME)/.local/share/uskn-harness/plugin/skills/japanese-writing/textlintrc.json
 # The harness installs textlint here, with the node it runs on.

@@ -1,8 +1,9 @@
 .PHONY: verify verify-checks verify-server android-check check-change typecheck lint test cli-test extension-test extension web dev web-dev deploy
 
 # 検証の入口。成否を .harness/outcomes.log に1行残す（記録は git に入らない）。
+# make を変数で書くと、何も動かさない make -n でもこの行が動き、成功を記録してしまう。
 verify:
-	@if $(MAKE) verify-checks; then \
+	@if make verify-checks; then \
 		sh scripts/harness/record-outcome.sh verify verify-pass 1; \
 	else \
 		sh scripts/harness/record-outcome.sh verify verify-fail 1; exit 1; \
@@ -13,13 +14,9 @@ verify-checks: verify-server android-check check-change
 # Worker・PWA・CLI・Chrome 拡張の検査。本番に出す前にも、これを通す。
 verify-server: typecheck lint web test cli-test extension-test
 
-# Android の検査（単体テスト、Lint、ktlint）。Android SDK の無い環境では、飛ばしたことを1行出す。
+# Android の検査。android/ を変えたときだけ動かす（飛ばす条件は scripts/android-check.sh）。
 android-check:
-	@if [ -d "$${ANDROID_HOME:-}" ] || [ -f android/local.properties ]; then \
-		$(MAKE) -C android check; \
-	else \
-		echo "android-check: Android SDK が無いので飛ばす（ANDROID_HOME で渡す）"; \
-	fi
+	@sh scripts/android-check.sh
 
 # 変更に付いたテストが、変更を捕まえているかの確認。今は報告だけで、指摘があっても失敗しない（harness.conf）。
 check-change: web

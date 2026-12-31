@@ -30,7 +30,7 @@ make format   # ktlint の指摘を直す
 
 文書の検査は、textlint と設定ファイルが無いと飛ばす。設定ファイルの場所は `TEXTLINT_CONFIG` で渡す。
 
-ルートの `make verify` も、`make check`（文書の検査を除く）を動かす。`ANDROID_HOME` が無い環境では飛ばす。
+ルートの `make verify` も、`android/` を変えたときは `make check`（文書の検査を除く）を動かす。Android SDK が無い環境では飛ばす。
 
 ## ローカルのサーバーで動かす
 
