@@ -1,6 +1,6 @@
 import { createMcpHandler } from "@modelcontextprotocol/server";
 import { Hono, type Context, type Next } from "hono";
-import { accessAuth, type AccessKeys } from "./auth";
+import { accessAuth, FEED_PATH, type AccessKeys } from "./auth";
 import { readDateWord } from "./domain/dateword";
 import { isTaskStatus, type Operator, type TaskFields } from "./domain/task";
 import { parseRecurrence, planSchedule, type RecurrenceInput, type Schedule } from "./domain/recurrence";
@@ -121,6 +121,16 @@ export function createApp(deps: Deps) {
     if (suggester) c.executionCtx.waitUntil(suggestForNewTask(c.env.DB, suggester, task, now));
     if (task.hard_due) syncLater(c, task.id);
     return c.json({ task }, 201);
+  });
+
+  // 今やるを、外のジョブ（dashboard など）が読むための一覧。読むだけで、メモやタグのような中身は出さない。
+  // 条件と順は、何も指定しない GET /api/tasks と同じにする。
+  app.get(FEED_PATH, async (c) => {
+    const now = deps.now();
+    const tasks = await listTasks(c.env.DB, parseListFilter({}) as ListFilter, now);
+    const items = tasks.map(({ id, title, hard_due, soft_target }) => ({ id, title, hard_due, soft_target }));
+    c.header("Cache-Control", "no-store");
+    return c.json({ generated_at: now.toISOString(), items });
   });
 
   app.get("/api/tasks", async (c) => {

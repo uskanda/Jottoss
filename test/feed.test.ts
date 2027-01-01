@@ -19,8 +19,8 @@ it("今やるの読み取り専用の一覧は、今やると同じものを同�
   expect(feed.status).toBe(200);
   expect(feed.body.generated_at).toBe("2026-12-15T01:01:00.000Z");
   expect(feed.body.items).toEqual([
-    { id: shown[0].id, title: "後に入れた", hard_due: null, soft_target: "2026-12-18" },
-    { id: shown[1].id, title: "先に入れた", hard_due: "2026-12-20", soft_target: null },
+    { id: shown[0]?.id, title: "後に入れた", hard_due: null, soft_target: "2026-12-18" },
+    { id: shown[1]?.id, title: "先に入れた", hard_due: "2026-12-20", soft_target: null },
   ]);
   expect(Object.keys(feed.body).sort()).toEqual(["generated_at", "items"]);
 });

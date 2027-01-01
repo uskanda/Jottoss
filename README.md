@@ -123,6 +123,7 @@ Android の検査は、`android/` を変えたときだけ動かし、Android SD
 | `AUTH_MODE` | `access` で Access の JWT を検証する。`off` はローカル開発とテストのためだけに使う |
 | `ACCESS_TEAM_DOMAIN` | Access のチームドメイン（例: `example.cloudflareaccess.com`） |
 | `ACCESS_AUD` | Access アプリの AUD タグ |
+| `FEED_ACCESS_AUD` | `/api/feed/now` だけを守る Access アプリの AUD タグ。空なら、本体のアプリの JWT だけを通す |
 | `TAG_SUGGESTIONS` | `off` でタグの提案を止める。`make dev` では止めている |
 | `AI_MODEL` | タグの提案に使う Workers AI のモデル |
 
@@ -319,6 +320,29 @@ Google 側の操作は本人が行う。
 
 曜日と時刻は、`wrangler.toml` の `crons` の2つ目（`0 11 * * SUN`、UTC で書く）を書き換えて `make deploy` すれば変わる。
 画面の「日曜20時」の文言は `web/src/features/review.tsx` の `PUSH_NOTE` にある。
+
+### 今やるを外のジョブから読む（読み取り専用）
+
+`GET /api/feed/now` は、今やるに出ているタスクを、画面と同じ順で返す。書き換える操作は無い。
+返すのは次の形だけで、メモ、タグ、プロジェクトは出さない。
+
+```json
+{ "generated_at": "2027-01-01T15:00:00.000Z", "items": [{ "id": "…", "title": "…", "hard_due": null, "soft_target": "2027-01-05" }] }
+```
+
+dashboard のような外のジョブには、このパスだけを通れる Service Token を渡す。
+CLI の Service Token は全データを読み書きできるので、外のジョブには置かない。用意は次の順に行う。
+
+1. Zero Trust で、外のジョブ専用の Service Token を発行する。
+2. Access のアプリ（Self-hosted）を新しく作り、対象を `jottoss.uskan.dev` のパス `api/feed/now` にする。
+   Access は、パスが細かいほうのアプリだけを使う。本体のアプリのポリシーは、このパスに引き継がれない。
+3. そのアプリに、アクションが Service Auth のポリシーを1つ付け、セレクターの Service Token で1のトークンだけを選ぶ。
+4. 本体のアプリのポリシーを見て、1のトークンを通さないことを確かめる。
+   Any Access Service Token を選んだポリシーがあると、1のトークンで全データに届く。
+5. 新しいアプリの AUD タグを `wrangler.toml` の `FEED_ACCESS_AUD` に書き、`make deploy` する。
+6. 1のトークンで `/api/feed/now` が200を返し、`/api/tasks` が通らないことを確かめる。
+
+Worker は、`FEED_ACCESS_AUD` の JWT を `/api/feed/now` でだけ受け付ける。ほかの `/api/*` と `/mcp` では401を返す。
 
 ### 本番を一から用意する手順
 
