@@ -51,3 +51,6 @@ PUSH_SUBJECT = "https://jottoss.uskan.dev"
 AUTH_MODE = "access"
 ACCESS_TEAM_DOMAIN = "solitary-haze-ceca.cloudflareaccess.com"
 ACCESS_AUD = "c007813d46b7bd2f87fa535d47c18af0ea3472bbec318c42003f53c13e6ea866"
+# /api/feed/now（今やるの読み取り専用の一覧）だけを守る Access のアプリの AUD タグ。
+# 空にすると、本体のアプリの JWT だけがこのパスを通る。作り方は README の「今やるを外のジョブから読む」。
+FEED_ACCESS_AUD = "86432f775afff2a2a9f9b61a484bfeb1cf2062a0facaebf74c8499cd90bf130c"

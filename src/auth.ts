@@ -21,13 +21,26 @@ const remoteKeys: AccessKeys = (issuer) => {
   return keys;
 };
 
+/** 今やるの読み取り専用の一覧。このパスだけを守る別の Access のアプリ（FEED_ACCESS_AUD）のJWTも通す。 */
+export const FEED_PATH = "/api/feed/now";
+
+/**
+ * このパスで受け付けるAUD。本体のアプリのAUDはどこでも通す。読み取り専用のアプリのAUDは、
+ * FEED_PATH にちょうど合うときだけ足すので、ほかの API と MCP では拒まれる。未設定（空）のAUDは数えない。
+ */
+function audiencesFor(env: Env, path: string): string[] {
+  const audiences = path === FEED_PATH ? [env.ACCESS_AUD, env.FEED_ACCESS_AUD] : [env.ACCESS_AUD];
+  return audiences.filter((aud): aud is string => !!aud);
+}
+
 /** AUTH_MODE=off のときだけ検証を省く。未設定やほかの値では検証する。 */
 export function accessAuth(keysFor: AccessKeys = remoteKeys): MiddlewareHandler<{ Bindings: Env }> {
   return async (c, next) => {
     if (c.env.AUTH_MODE === "off") return next();
     const token = c.req.header("Cf-Access-Jwt-Assertion");
-    const { ACCESS_TEAM_DOMAIN: team, ACCESS_AUD: audience } = c.env;
-    if (token && team && audience) {
+    const team = c.env.ACCESS_TEAM_DOMAIN;
+    const audience = audiencesFor(c.env, c.req.path);
+    if (token && team && audience.length > 0) {
       const issuer = `https://${team}`;
       const verified = await jwtVerify(token, keysFor(issuer), { issuer, audience }).catch(() => null);
       if (verified) return next();
