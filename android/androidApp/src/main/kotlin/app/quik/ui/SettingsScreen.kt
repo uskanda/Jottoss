@@ -1,6 +1,8 @@
 package app.quik.ui
 
+import android.content.Intent
 import android.content.pm.ApplicationInfo
+import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -25,6 +27,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import app.quik.AppContainer
+import app.quik.clip.CopyWatchService
 import app.quik.container
 import app.quik.shared.data.FlushOutcome
 import app.quik.shared.data.ReplicationStatus
@@ -41,6 +44,7 @@ fun SettingsScreen(
         Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Tokens.spacingSm)) {
             ServerSection()
             PendingSummary(nav)
+            CopyWatchSection()
         }
     }
 }
@@ -198,6 +202,35 @@ private fun ServerSection() {
             },
             dismissButton = { TextButton(onClick = { confirmingClear = false }) { Text("やめる") } },
         )
+    }
+}
+
+/** Whether the URLs copied in other apps go to Jottoss (docs/android.md, "コピーしたURLを送る"). Off until turned on. */
+@Composable
+private fun CopyWatchSection() {
+    val context = LocalContext.current
+    val on by CopyWatchService.running.collectAsState()
+    Text("コピーしたURL", style = MaterialTheme.typography.labelLarge)
+    Text(
+        "ほかのアプリでコピーしたURLを、メモとして自動で送ります。URLの無いコピーは送りません。" +
+            "パスワード管理アプリなどが機密の印を付けたコピーは読みません。",
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    if (on) {
+        Text(
+            "オンです。コピーを読むたびに、Jottossがクリップボードを読んだことをAndroidが知らせます。",
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        OutlinedButton(onClick = { CopyWatchService.turnOff() }) { Text("オフにする") }
+    } else {
+        Text(
+            "オフです。オンにするには、ユーザー補助の設定で「コピーしたURLを送る」を選びます。",
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        OutlinedButton(onClick = {
+            context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }) { Text("ユーザー補助の設定を開く") }
     }
 }
 
