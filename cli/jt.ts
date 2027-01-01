@@ -2,6 +2,8 @@
 // jt: Jottoss の CLI。Node 24 の型除去でそのまま動くよう、消せる型注釈だけを使う。
 import { writeFile } from "node:fs/promises";
 import { createInterface } from "node:readline/promises";
+import { text } from "node:stream/consumers";
+import { addedWhen, titlesFrom } from "./bulk.ts";
 import { type Config, ConfigError, loadConfig, nodeDeps } from "./config.ts";
 import { backupWarning, eventLine, statsLines, type BackupStatus, type LoggedEvent, type WeekStats } from "./history.ts";
 import { parseRepeat } from "./repeat.ts";
@@ -10,6 +12,7 @@ type Task = {
   id: string;
   title: string;
   status: string;
+  created_at: string;
   hard_due: string | null;
   soft_target: string | null;
   recurrence: Record<string, unknown> | null;
@@ -38,6 +41,7 @@ const USAGE = `使い方:
                        --show は今やるに出す日で、その日まで一覧に出ない。繰り返しには使えない）
          [--repeat 規則] [--hard|--soft-date] [--until 日付] [--from 日付] [--lead 日数]
                        繰り返しにする（下の「繰り返し」を見る）
+  jt add - [同じ指定]  標準入力の1行を1件として入れる（空の行は飛ばす。指定はどの行にも付く）
   jt ls [--all|--upcoming] [--project 名前|none] [--tag 名前] [--suggested]
                        active の一覧（--all は全状態。絞り込むと全状態から探す。
                        --suggested は承認待ちの提案があるもの。--upcoming は、これから出るもの）
@@ -46,7 +50,7 @@ const USAGE = `使い方:
                [--project 名前|none] [--tag 名前]... [--no-tags]
                [--repeat 規則|none] [--hard|--soft-date] [--until 日付|none] [--from 日付] [--lead 日数]
                        直す。--tag は付け直しで、書いたタグだけが残る
-  jt review            今週のレビュー（続ける / いつか / 捨てる）
+  jt review            今週のレビュー（続ける / いつか / 捨てる）。入れた時期も出す
   jt done <id>         完了にする。繰り返しなら次の回ができる（id は一覧に出る末尾6文字でよい）
   jt date <id> [--dismiss]  タイトルから読んだ日付の候補を付ける（--dismiss は候補を消す）
   jt skip <id> [--undo]  繰り返しのこの回を飛ばす（完了にせず、日付を次の回へ進める。--undo で直前に飛ばしたのを戻す）
@@ -250,15 +254,29 @@ async function add(config: Config, args: string[]) {
   const project_id = await takeProject(config, args);
   const tags = takeOptions(args, "--tag");
   const recurrence = takeRecurrence(args)(null);
-  const title = args.join(" ").trim();
-  if (!title) throw new CliError("タイトルを書く。例: jt add 税金の書類を出す");
-  const { task } = await api<{ task: Task }>(config, "POST", "/api/tasks", { title, hard_due, soft_target, show_from, project_id, tags, recurrence });
-  console.log(`入れました: ${line(task)}${whenShown(task)}`);
-  const suggested = task.date_suggestion;
-  if (suggested) {
-    console.log(`「${suggested.phrase}」を ${dateSuggested(suggested)} と読みました。まだ付けていません。`);
-    console.log(`付ける: jt date ${shortId(task.id)}   候補を消す: jt date ${shortId(task.id)} --dismiss`);
+  const given = args.join(" ").trim();
+  if (!given) throw new CliError("タイトルを書く。例: jt add 税金の書類を出す");
+  // - だけなら、標準入力の1行を1件として入れる。付けた日付やタグは、どの行にも付く。
+  const titles = given === "-" ? titlesFrom(await text(process.stdin)) : [given];
+  if (titles.length === 0) throw new CliError("標準入力に行が無い。例: printf '牛乳を買う\\n本を返す\\n' | jt add -");
+  for (const [i, title] of titles.entries()) {
+    try {
+      const { task } = await api<{ task: Task }>(config, "POST", "/api/tasks", { title, hard_due, soft_target, show_from, project_id, tags, recurrence });
+      console.log(`入れました: ${line(task)}${whenShown(task)}`);
+      const suggested = task.date_suggestion;
+      if (suggested) {
+        console.log(`「${suggested.phrase}」を ${dateSuggested(suggested)} と読みました。まだ付けていません。`);
+        console.log(`付ける: jt date ${shortId(task.id)}   候補を消す: jt date ${shortId(task.id)} --dismiss`);
+      }
+    } catch (error) {
+      if (given !== "-") throw error;
+      // 通信が切れたときも、どこまで入ったかを出す。同じ入力をもう一度流すと、入った行が2件になる。
+      const why = error instanceof Error ? error.message : String(error);
+      const rest = titles.slice(i).join("\n");
+      throw new CliError(`${i}件入れたところで止まりました（${why}）。入っていない行:\n${rest}`);
+    }
   }
+  if (given === "-") console.log(`${titles.length}件入れました。`);
 }
 
 async function ls(config: Config, args: string[]) {
@@ -446,7 +464,7 @@ async function review(config: Config) {
   let dropped = dropped_this_week;
   try {
     for (const [i, task] of pending.entries()) {
-      process.stdout.write(`(${i + 1}/${pending.length}) ${line(task)} > `);
+      process.stdout.write(`(${i + 1}/${pending.length}) ${line(task)}  ${addedWhen(task.created_at)} > `);
       const next = await answers.next();
       if (next.done) {
         console.log("\n  残りはそのままにしました");
