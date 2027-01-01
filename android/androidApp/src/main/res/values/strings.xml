@@ -3,4 +3,7 @@
     <string name="tile_label">Jottossに書く</string>
     <string name="task_tile_label">ToDoを入れる</string>
     <string name="widget_description">メモを書くボタン、ToDoを入れるボタン、直近の画像</string>
+    <string name="copy_watch_label">コピーしたURLを送る</string>
+    <string name="copy_watch_summary">ほかのアプリでコピーしたURLを、Jottossに送ります。</string>
+    <string name="copy_watch_description">オンにすると、ほかのアプリでコピーしたURLを、メモとしてJottossのサーバーに自動で送ります。コピーに気づくために、画面に出たウィンドウの種類と、押したボタンの名前を見ます。コピーした文はこの端末で読み、URLだけを送ります。機密の印が付いたコピーは読みません。</string>
 </resources>

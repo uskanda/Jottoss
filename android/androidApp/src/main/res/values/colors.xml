@@ -6,6 +6,9 @@
     <color name="widget_accent">#FFE3ECE6</color>
     <color name="surface">#FFF6F4EF</color>
     <color name="scrim">#992B2A27</color>
+    <!-- The notice over another app that a copied URL was sent: the reversed surface of the light theme, in both themes. -->
+    <color name="notice_surface">#FF262522</color>
+    <color name="notice_text">#FFEBE7DF</color>
     <!-- The brand colour: the app icon only, never a button. -->
     <color name="brand">#FFF2583E</color>
 </resources>

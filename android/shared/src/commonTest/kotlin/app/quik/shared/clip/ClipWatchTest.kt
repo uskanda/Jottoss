@@ -30,8 +30,15 @@ class ClipWatchTest {
     fun whatFollowsAUrlInASentenceIsLeftOut() {
         assertEquals(listOf("https://example.com/a"), urlsIn("See https://example.com/a."))
         assertEquals(listOf("https://example.com/a"), urlsIn("(https://example.com/a)"))
-        assertEquals(listOf("https://example.com/a"), urlsIn("これhttps://example.com/aです。"))
+        assertEquals(listOf("https://example.com/a"), urlsIn("「https://example.com/a」を読む。"))
         assertEquals(listOf("https://ja.wikipedia.org/wiki/A_(B)"), urlsIn("https://ja.wikipedia.org/wiki/A_(B)"))
+    }
+
+    @Test
+    fun aUrlWrittenInJapaneseIsTakenWhole() {
+        assertEquals(listOf("https://ja.wikipedia.org/wiki/東京"), urlsIn("https://ja.wikipedia.org/wiki/東京"))
+        assertEquals(listOf("https://日本語.jp/"), urlsIn("https://日本語.jp/"))
+        assertEquals(listOf("https://example.com/東京"), urlsIn("https://example.com/東京、https://example.com/東京。"))
     }
 
     @Test
@@ -52,6 +59,15 @@ class ClipWatchTest {
         val watch = ClipWatch(since = start)
         assertFalse(watch.admits(clip(start - 1)))
         assertFalse(watch.admits(clip(0)))
+    }
+
+    @Test
+    fun aCopyWhoseReadDidNotHappenIsAdmittedAgain() {
+        val watch = ClipWatch(since = start)
+        assertTrue(watch.admits(clip(start + 10)))
+        watch.readAgain()
+        assertTrue(watch.admits(clip(start + 10)))
+        assertFalse(watch.admits(clip(start + 10)))
     }
 
     @Test

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- flagReportViewIds, flagRetrieveInteractiveWindows, typeWindowsChanged: the system's copy panel is known by its
+     com.android.systemui:id/clipboard_* views. Window content changes are asked for at run time, while it is shown.
+     notificationTimeout 0: with a delay Android keeps only the last event of a type, and the panel's can be lost. -->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:accessibilityEventTypes="typeViewClicked|typeWindowStateChanged|typeNotificationStateChanged|typeWindowsChanged"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:accessibilityFlags="flagDefault|flagReportViewIds|flagRetrieveInteractiveWindows"
+    android:canRetrieveWindowContent="true"
+    android:description="@string/copy_watch_description"
+    android:isAccessibilityTool="false"
+    tools:targetApi="31"
+    android:notificationTimeout="0"
+    android:summary="@string/copy_watch_summary" />
