@@ -128,7 +128,9 @@ export function createApp(deps: Deps) {
   app.get(FEED_PATH, async (c) => {
     const now = deps.now();
     const tasks = await listTasks(c.env.DB, parseListFilter({}) as ListFilter, now);
-    const items = tasks.map(({ id, title, hard_due, soft_target }) => ({ id, title, hard_due, soft_target }));
+    // url は、画面でそのタスクを直接開くリンク（web/src/features/home.tsx の ?task=）。
+    const { origin } = new URL(c.req.url);
+    const items = tasks.map(({ id, title, hard_due, soft_target }) => ({ id, title, hard_due, soft_target, url: `${origin}/?task=${id}` }));
     c.header("Cache-Control", "no-store");
     return c.json({ generated_at: now.toISOString(), items });
   });

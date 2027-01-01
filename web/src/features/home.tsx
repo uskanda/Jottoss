@@ -20,12 +20,17 @@ import { newId } from "@/lib/ulid";
 // タグの提案は、投入の応答の後でサーバーが作る。少し待ってから読み直し、届いていれば行を差し替える。
 const SUGGESTION_CHECKS_MS = [3000, 8000];
 
-/** 今やる。絞り込みは ?project=<id> か ?project=none で、リンクで開ける。 */
+/**
+ * 今やる。絞り込みは ?project=<id> か ?project=none で、リンクで開ける。
+ * ?task=<id> は、そのタスクを直すダイアログを開く。今やるに無い状態のタスクも開く。
+ */
 export function HomeView() {
-  const { projects, loadProjects, setDormantCount, showError, outboxSent } = useApp();
+  const { projects, loadProjects, setDormantCount, showError, outboxSent, openEditor } = useApp();
   const router = useRouter();
   const pathname = usePathname();
-  const project = useSearchParams().get("project");
+  const params = useSearchParams();
+  const project = params.get("project");
+  const linkedTask = params.get("task");
   const [tasks, setTasks] = useState<Task[] | null>(null);
   const [upcoming, setUpcoming] = useState<Task[]>([]);
   const [pending, setPending] = useState<NewTask[]>([]);
@@ -51,6 +56,36 @@ export function HomeView() {
   useEffect(() => {
     if (outboxSent > 0) load();
   }, [load, outboxSent]);
+
+  // リンクで指したタスクを開く。開いたら引数を消す。残すと、読み直しや戻る操作のたびに開き直す。
+  // 通信やログインの都合で読めなかったときは残し、再読み込みでもう一度開けるようにする。
+  const opened = useRef<string | null>(null);
+  const loadRef = useRef(load);
+  useEffect(() => {
+    loadRef.current = load;
+  }, [load]);
+  useEffect(() => {
+    if (!linkedTask) opened.current = null;
+    if (!linkedTask || opened.current === linkedTask) return;
+    opened.current = linkedTask;
+    const clear = () => router.replace(project ? `${pathname}?project=${encodeURIComponent(project)}` : pathname, { scroll: false });
+    // id は英数字だけである。ほかの文字を通すと、リンクでほかの API を呼べてしまう。
+    if (!/^[0-9A-Za-z]{1,26}$/.test(linkedTask)) {
+      clear();
+      showError(new UiError("リンクのタスクが見つかりません"));
+      return;
+    }
+    api.getTask(linkedTask).then(
+      ({ task }) => {
+        clear();
+        openEditor(task, () => loadRef.current());
+      },
+      (e) => {
+        if (!(e instanceof UiError && (e.offline || e.reload))) clear();
+        showError(e);
+      },
+    );
+  }, [linkedTask, project, pathname, router, openEditor, showError]);
 
   useEffect(() => {
     mounted.current = true;

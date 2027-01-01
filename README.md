@@ -327,8 +327,15 @@ Google 側の操作は本人が行う。
 返すのは次の形だけで、メモ、タグ、プロジェクトは出さない。
 
 ```json
-{ "generated_at": "2027-01-01T15:00:00.000Z", "items": [{ "id": "…", "title": "…", "hard_due": null, "soft_target": "2027-01-05" }] }
+{
+  "generated_at": "2027-01-01T15:00:00.000Z",
+  "items": [
+    { "id": "…", "title": "…", "hard_due": null, "soft_target": "2027-01-05", "url": "https://jottoss.uskan.dev/?task=…" }
+  ]
+}
 ```
+
+`url` は、画面でそのタスクを直すダイアログを開くリンクである。開くには、本人のログインが要る。
 
 dashboard のような外のジョブには、このパスだけを通れる Service Token を渡す。
 CLI の Service Token は全データを読み書きできるので、外のジョブには置かない。用意は次の順に行う。
