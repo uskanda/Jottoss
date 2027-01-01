@@ -13,14 +13,15 @@ it("今やるの読み取り専用の一覧は、今やると同じものを同�
   const done = (await jt.add("済んだ")).body.task;
   await jt.patch(done.id, { status: "done" });
 
-  const feed = await jt.call("GET", FEED);
+  // url は、要求が来たホストで、そのタスクを直接開くリンクにする。
+  const feed = await jt.call("GET", `https://jottoss.example${FEED}`);
   const shown = (await jt.list()).body.tasks as { id: string }[];
 
   expect(feed.status).toBe(200);
   expect(feed.body.generated_at).toBe("2026-12-15T01:01:00.000Z");
   expect(feed.body.items).toEqual([
-    { id: shown[0]?.id, title: "後に入れた", hard_due: null, soft_target: "2026-12-18" },
-    { id: shown[1]?.id, title: "先に入れた", hard_due: "2026-12-20", soft_target: null },
+    { id: shown[0]?.id, title: "後に入れた", hard_due: null, soft_target: "2026-12-18", url: `https://jottoss.example/?task=${shown[0]?.id}` },
+    { id: shown[1]?.id, title: "先に入れた", hard_due: "2026-12-20", soft_target: null, url: `https://jottoss.example/?task=${shown[1]?.id}` },
   ]);
   expect(Object.keys(feed.body).sort()).toEqual(["generated_at", "items"]);
 });
