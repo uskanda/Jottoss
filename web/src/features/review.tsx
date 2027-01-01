@@ -7,6 +7,7 @@ import { PageTitle, StatusText } from "@/components/app/page-title";
 import { StatusBadge, taskMeta } from "@/components/app/task-row";
 import { Button } from "@/components/ui/button";
 import { useScreenData } from "@/hooks/use-screen-data";
+import { addedWhen } from "@/lib/added";
 import { api } from "@/lib/api";
 import { readPush, startPush, stopPush, type PushState } from "@/lib/push";
 import { STATUS_LABEL, type ReviewAction, type ReviewItem, type WeeklyReview } from "@/lib/types";
@@ -87,6 +88,7 @@ function ReviewCard({ item, onSorted }: { item: ReviewItem; onSorted: (item: Rev
         {item.title}
       </p>
       {meta && <p className="text-sm text-muted-foreground">{meta}</p>}
+      <p className="text-sm text-muted-foreground">{addedWhen(item.created_at)}</p>
       {item.reviewed ? (
         <p role="status" className="mt-2 text-muted-foreground">
           {result ?? `仕分け済み（今は${STATUS_LABEL[item.status]}）`}

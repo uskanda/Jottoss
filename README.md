@@ -182,13 +182,14 @@ aiminiでは、mac-serverの`deploy`がこの項目から`~/.config/jottoss/env`
 | コマンド | 用途 |
 | --- | --- |
 | `jt add <タイトル> [--due 日付] [--soft 日付] [--show 日付] [--project 名前] [--tag 名前]... [繰り返しの指定]` | 投入する。`--show` は今やるに出す日（繰り返しには使えない） |
+| `jt add - [同じ指定]` | 標準入力の1行を1件として入れる。空の行は飛ばす。日付やタグの指定は、どの行にも付く |
 | `jt ls [--all] [--project 名前\|none] [--tag 名前]` | 一覧。絞り込むと全状態から探す |
 | `jt ls --upcoming` | まだ今やるに出ていないもの（繰り返しの先の回と、出す日を決めたタスク） |
 | `jt find <語>` | タイトルで探す |
 | `jt edit <id> [--title 文] [--memo 文] [--due 日付\|none] [--soft 日付\|none] [--show 日付\|none] [--project 名前\|none] [--tag 名前]... [--no-tags] [繰り返しの指定]` | 直す |
 | `jt date <id> [--dismiss]` | タイトルから読んだ日付の候補を付ける。`--dismiss` は候補を消す |
 | `jt skip <id> [--undo]` | 繰り返しのこの回を飛ばす。完了にせず、日付を次の回へ進める。`--undo` で直前に飛ばしたのを戻す |
-| `jt review` | 今週のレビュー |
+| `jt review` | 今週のレビュー。タスクごとに、入れた時期（年と月）も出す |
 | `jt done <id>` | 完了にする |
 | `jt drop <id>` | 捨てる。データは残り、`jt find` で見つかる |
 | `jt restore <id>` | 今やるに戻す |
